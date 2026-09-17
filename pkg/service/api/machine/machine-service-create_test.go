@@ -14,6 +14,7 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	sc "github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
 	"github.com/metal-stack/metal-apiserver/pkg/token"
+	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -355,17 +356,6 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 							Image:    dc.GetImages()[sc.ImageDebian12],
 							Networks: []*apiv2.MachineNetwork{
 								{
-									Network:             dc.GetNetworkByName("project namespaced network").Id,
-									Prefixes:            dc.GetNetworkByName("project namespaced network").Prefixes,
-									DestinationPrefixes: dc.GetNetworkByName("project namespaced network").DestinationPrefixes,
-									Ips:                 []string{"12.110.0.1"},
-									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_CHILD,
-									NatType:             apiv2.NATType_NAT_TYPE_NONE,
-									Vrf:                 uint64(*dc.GetNetworkByName("project namespaced network").Vrf),
-									Project:             new(sc.Tenant1Project1),
-									Asn:                 uint32(4210000020),
-								},
-								{
 									Network:             sc.NetworkInternet,
 									Prefixes:            dc.GetNetworks()[sc.NetworkInternet].Prefixes,
 									DestinationPrefixes: dc.GetNetworks()[sc.NetworkInternet].DestinationPrefixes,
@@ -374,6 +364,17 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 									NatType:             apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE,
 									Vrf:                 uint64(*dc.GetNetworks()[sc.NetworkInternet].Vrf),
 									Project:             nil,
+									Asn:                 uint32(4210000020),
+								},
+								{
+									Network:             dc.GetNetworkByName("project namespaced network").Id,
+									Prefixes:            dc.GetNetworkByName("project namespaced network").Prefixes,
+									DestinationPrefixes: dc.GetNetworkByName("project namespaced network").DestinationPrefixes,
+									Ips:                 []string{"12.110.0.1"},
+									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_CHILD,
+									NatType:             apiv2.NATType_NAT_TYPE_NONE,
+									Vrf:                 uint64(*dc.GetNetworkByName("project namespaced network").Vrf),
+									Project:             new(sc.Tenant1Project1),
 									Asn:                 uint32(4210000020),
 								},
 							},
@@ -448,7 +449,7 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 				return &apiv2.MachineServiceCreateResponse{
 					Machine: &apiv2.Machine{
 						Meta: &apiv2.Meta{
-							Generation: 1,
+							Generation: 2,
 							Labels: &apiv2.Labels{
 								Labels: map[string]string{
 									"machine.metal-stack.io/chassis":             "chassis-123",
@@ -486,17 +487,6 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 							Image:    dc.GetImages()[sc.ImageDebian12],
 							Networks: []*apiv2.MachineNetwork{
 								{
-									Network:             dc.GetNetworkByName("project namespaced network").Id,
-									Prefixes:            dc.GetNetworkByName("project namespaced network").Prefixes,
-									DestinationPrefixes: dc.GetNetworkByName("project namespaced network").DestinationPrefixes,
-									Ips:                 []string{"12.110.0.1"},
-									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_CHILD,
-									NatType:             apiv2.NATType_NAT_TYPE_NONE,
-									Vrf:                 uint64(*dc.GetNetworkByName("project namespaced network").Vrf),
-									Project:             new(sc.Tenant1Project1),
-									Asn:                 uint32(4210000020),
-								},
-								{
 									Network:             sc.NetworkInternet,
 									Prefixes:            dc.GetNetworks()[sc.NetworkInternet].Prefixes,
 									DestinationPrefixes: dc.GetNetworks()[sc.NetworkInternet].DestinationPrefixes,
@@ -505,6 +495,17 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 									NatType:             apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE,
 									Vrf:                 uint64(*dc.GetNetworks()[sc.NetworkInternet].Vrf),
 									Project:             nil,
+									Asn:                 uint32(4210000020),
+								},
+								{
+									Network:             dc.GetNetworkByName("project namespaced network").Id,
+									Prefixes:            dc.GetNetworkByName("project namespaced network").Prefixes,
+									DestinationPrefixes: dc.GetNetworkByName("project namespaced network").DestinationPrefixes,
+									Ips:                 []string{"12.110.0.1"},
+									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_CHILD,
+									NatType:             apiv2.NATType_NAT_TYPE_NONE,
+									Vrf:                 uint64(*dc.GetNetworkByName("project namespaced network").Vrf),
+									Project:             new(sc.Tenant1Project1),
 									Asn:                 uint32(4210000020),
 								},
 							},
@@ -570,7 +571,7 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 				return &apiv2.MachineServiceCreateResponse{
 					Machine: &apiv2.Machine{
 						Meta: &apiv2.Meta{
-							Generation: 1,
+							Generation: 2,
 							Labels: &apiv2.Labels{
 								Labels: map[string]string{
 									"machine.metal-stack.io/network.primary.asn": "4210000020",
@@ -715,7 +716,7 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 					for _, ip := range nw.Ips {
 						apiip, err := dc.GetTestStore().Store.IP(ms.Allocation.Project).Get(ctx, metal.CreateNamespacedIPAddress(apinw.Namespace, ip))
 						require.NoError(t, err)
-						machineID, ok := apiip.Meta.Labels.Labels[tag.MachineID]
+						machineID, ok := pointer.SafeDeref(apiip.Meta.Labels).Labels[tag.MachineID]
 						require.True(t, ok)
 						require.Equal(t, ms.Uuid, machineID)
 					}

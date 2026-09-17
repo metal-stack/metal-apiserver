@@ -182,8 +182,7 @@ func (r *machineRepository) validateCreate(ctx context.Context, req *apiv2.Machi
 		}
 
 		for _, ip := range nw.Ips {
-			namespacedIP := metal.CreateNamespacedIPAddress(n.Namespace, ip)
-			metalIP, err := r.s.ds.IP().Get(ctx, namespacedIP)
+			metalIP, err := r.s.ds.IP().Get(ctx, metal.CreateNamespacedIPAddress(n.Namespace, ip))
 			if err != nil {
 				return err
 			}
