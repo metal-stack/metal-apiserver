@@ -1271,7 +1271,7 @@ func makeBGPFilterMachine(m *metal.Machine, firewalls map[string]*metal.Machine,
 	// a machine is allowed to announce
 	// - IPs in its node network
 	// - IPs in the additional announcable CIDRs of its parent network
-	// - IPs from external networks if the IPs belong to the machine's network; except firewalls IPs
+	// - IPs from external networks if the IPs belong to the machine's project; except firewalls IPs
 	var cidrs []string
 
 	if idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
