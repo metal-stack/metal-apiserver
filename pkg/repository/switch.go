@@ -1084,7 +1084,7 @@ func (r *switchRepository) convertToSwitchNics(sw *metal.Switch, l *switchLookup
 			return nil, err
 		}
 
-		filter, err := makeBGPFilterFromMaps(m, l.firewalls, nic.Vrf, l.networks, l.ips)
+		filter, err := makeBGPFilter(m, l.firewalls, nic.Vrf, l.networks, l.ips)
 		if err != nil {
 			return nil, err
 		}
@@ -1220,11 +1220,7 @@ func updateNicNames(old, new metal.Nics) metal.Nics {
 	return updated
 }
 
-func makeBGPFilter(m *metal.Machine, firewalls map[string]*metal.Machine, vrf string, networks []*metal.Network, ips []*metal.IP) (*apiv2.BGPFilter, error) {
-	return makeBGPFilterFromMaps(m, firewalls, vrf, metal.NetworksById(networks), metal.IPsByProject(ips))
-}
-
-func makeBGPFilterFromMaps(m *metal.Machine, firewalls map[string]*metal.Machine, vrf string, networks metal.NetworkMap, ips metal.IPsMap) (*apiv2.BGPFilter, error) {
+func makeBGPFilter(m *metal.Machine, firewalls map[string]*metal.Machine, vrf string, networks metal.NetworkMap, ips metal.IPsMap) (*apiv2.BGPFilter, error) {
 	if m == nil || m.Allocation == nil {
 		return &apiv2.BGPFilter{}, nil
 	}
