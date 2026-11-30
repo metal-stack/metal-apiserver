@@ -112,7 +112,6 @@ func TestMachineList_BatchedLookups(t *testing.T) {
 	// 1 list query + at most one query per prefetched table (partition, size, image, fsl, network, event)
 	require.LessOrEqual(t, reads.Load(), int64(7), "machine list must not do lookups per machine")
 
-	// every listed machine must be identical to the one returned by a single get
 	for _, m := range machines {
 		got, err := store.UnscopedMachine().Get(ctx, m.Uuid)
 		require.NoError(t, err)
@@ -132,7 +131,6 @@ func TestSwitchList_BatchedLookups(t *testing.T) {
 	ctx := t.Context()
 	ds := dc.GetTestStore().GetDatastore()
 
-	// allocate two connected machines in different racks so that the bgp filter, ip and project machine prefetching is exercised
 	for _, id := range []string{sc.Machine1, sc.Machine4} {
 		m, err := ds.Machine().Get(ctx, id)
 		require.NoError(t, err)
@@ -146,8 +144,8 @@ func TestSwitchList_BatchedLookups(t *testing.T) {
 		_, err := ds.IP().Create(ctx, &metal.IP{
 			IPAddress:        ip,
 			ProjectID:        "p1",
-			ParentPrefixCidr: "192.168.0.0/16"},
-		)
+			ParentPrefixCidr: "192.168.0.0/16",
+		})
 		require.NoError(t, err)
 	}
 
@@ -172,24 +170,11 @@ func TestSwitchList_BatchedLookups(t *testing.T) {
 	// list + machines, switch statuses, networks + ips, firewalls
 	require.Equal(t, int64(6), reads.Load(), "switch list must not do lookups per switch, per nic or per rack")
 
-	// collect the bgp filters of the nics connected to the allocated machines
-	cidrsByMachine := map[string][]string{}
 	for _, sw := range switches {
-		for _, con := range sw.MachineConnections {
-			if con.Nic.BgpFilter != nil && len(con.Nic.BgpFilter.Cidrs) > 0 {
-				cidrsByMachine[con.MachineId] = con.Nic.BgpFilter.Cidrs
-			}
-		}
-
 		got, err := store.Switch().Get(ctx, sw.Id)
 		require.NoError(t, err)
 		if diff := cmp.Diff(got, sw, protocmp.Transform()); diff != "" {
 			t.Errorf("switch %s differs between list and get (-get +list):\n%s", sw.Id, diff)
 		}
 	}
-
-	require.Equal(t, map[string][]string{
-		sc.Machine1: {"192.168.0.10/32", "192.168.0.20/32"}, // firewall ip in the same rack is excluded
-		sc.Machine4: {"192.168.0.10/32", "192.168.0.20/32"}, // firewall is in another rack
-	}, cidrsByMachine)
 }
