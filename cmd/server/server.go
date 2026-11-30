@@ -82,9 +82,11 @@ func (s *server) Run(ctx context.Context) error {
 	// go tool pprof http://localhost:2112/debug/pprof/heap
 	// go tool pprof http://localhost:2112/debug/pprof/goroutine
 	// curl 'http://localhost:2112/debug/pprof/goroutine?debug=2' (human readable goroutine dump)
+	// curl 'http://localhost:2112/debug/pprof/goroutineleak' > leak.pprof
 	metricsMux.HandleFunc("/debug/pprof/", pprof.Index)
 	metricsMux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 	metricsMux.HandleFunc("/debug/pprof/goroutine", pprof.Handler("goroutine").ServeHTTP)
+	metricsMux.HandleFunc("/debug/pprof/goroutineleak", pprof.Handler("goroutineleak").ServeHTTP)
 	metricsMux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	metricsMux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	metricsMux.HandleFunc("/debug/pprof/trace", pprof.Trace)
