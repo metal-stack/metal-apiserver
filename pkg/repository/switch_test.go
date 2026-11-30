@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +8,7 @@ import (
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/api/go/tag"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -286,84 +286,85 @@ func Test_makeBGPFilterMachine(t *testing.T) {
 			wantErr:  nil,
 		},
 		{
-			name: "no private network",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					MachineNetworks: []*metal.MachineNetwork{
-						{
-							Private:   true,
-							NetworkID: "private-1",
-						},
-					},
-				},
-			},
-			networks: metal.NetworkMap{
-				"private": &metal.Network{},
-			},
-			ips:     metal.IPsMap{},
-			want:    nil,
-			wantErr: fmt.Errorf("no private network found for id:private-1"),
-		},
-		{
-			name: "no parent network for private network",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					MachineNetworks: []*metal.MachineNetwork{
-						{
-							Private:   true,
-							NetworkID: "private-1",
-						},
-					},
-				},
-			},
-			networks: metal.NetworkMap{
-				"private-1": &metal.Network{
-					ParentNetworkID: "private",
-				},
-			},
-			ips:     metal.IPsMap{},
-			want:    nil,
-			wantErr: fmt.Errorf("parent network private not found for id:private-1"),
-		},
-		{
 			name: "add cidrs, skip firewall ips",
 			m: &metal.Machine{
 				Allocation: &metal.MachineAllocation{
 					MachineNetworks: []*metal.MachineNetwork{
 						{
-							Private:   true,
-							Prefixes:  []string{"1.1.1.1/32", "1.1.2.0/24"},
-							NetworkID: "private-1",
+							NetworkID:   "private-1",
+							NetworkType: metal.NetworkTypeChild,
 						},
 						{
-							Underlay: true,
-							Prefixes: []string{"3.3.3.0/30"},
+							NetworkID:   "external",
+							NetworkType: metal.NetworkTypeExternal,
 						},
 					},
 					Project: "project-a",
 				},
 			},
+			firewalls: map[string]*metal.Machine{
+				"fw1": {
+					Base: metal.Base{
+						ID: "fw1",
+					},
+				},
+			},
 			networks: metal.NetworkMap{
 				"private-1": &metal.Network{
 					ParentNetworkID: "private",
+					NetworkType:     metal.NetworkTypeChild,
+					Prefixes: metal.Prefixes{
+						{
+							IP:     "1.1.2.0",
+							Length: "24",
+						},
+					},
 				},
 				"private": &metal.Network{
 					AdditionalAnnouncableCIDRs: []string{"2.2.2.0/30"},
+					NetworkType:                metal.NetworkTypeSuper,
+				},
+				"external": &metal.Network{
+					NetworkType: metal.NetworkTypeExternal,
+					Prefixes: metal.Prefixes{
+						{
+							IP:     "1.1.1.0",
+							Length: "24",
+						},
+						{
+							IP:     "3.3.3.0",
+							Length: "24",
+						},
+					},
+				},
+				"private-2": &metal.Network{
+					NetworkType: metal.NetworkTypeChildShared,
+					Prefixes: metal.Prefixes{
+						{
+							IP:     "4.4.4.0",
+							Length: "24",
+						},
+					},
 				},
 			},
 			ips: metal.IPsMap{
 				"project-a": metal.IPs{
 					{
-						IPAddress: "1.1.2.1",
+						IPAddress: "1.1.1.1",
+						NetworkID: "external",
 					},
 					{
-						IPAddress: "2.2.2.2",
+						IPAddress: "1.1.2.1",
+						NetworkID: "private-1",
 					},
 					{
 						IPAddress: "3.3.3.3",
+						Tags:      []string{metal.IpTag(tag.MachineID, "fw1")},
+						NetworkID: "external",
 					},
 					{
 						IPAddress: "4.4.4.4",
+						NetworkID: "private-2",
 					},
 				},
 				"project-b": metal.IPs{

@@ -756,15 +756,10 @@ type switchLookup struct {
 	firewalls         map[string]*metal.Machine
 }
 
-type switchProjectRack struct {
-	project, partition, rack string
-}
-
 func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*metal.Switch) (*switchLookup, error) {
 	var (
 		switchIDs  []string
 		machineIDs []string
-		partitions []string
 		lookup     = &switchLookup{
 			firewalls: map[string]*metal.Machine{},
 			ips:       metal.IPsMap{},
@@ -775,7 +770,6 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 
 	for _, sw := range sws {
 		switchIDs = append(switchIDs, sw.ID)
-		partitions = append(partitions, sw.Partition)
 		for _, c := range lo.Flatten(lo.Values(sw.MachineConnections)) {
 			machineIDs = append(machineIDs, c.MachineID)
 		}
@@ -1278,6 +1272,10 @@ func makeBGPFilterMachine(m *metal.Machine, firewalls map[string]*metal.Machine,
 		return &apiv2.BGPFilter{}, nil
 	}
 
+	// a machine is allowed to announce
+	// - IPs in its node network
+	// - IPs in the additional announcable CIDRs of its parent network
+	// - IPs from external networks if the IPs belong to the machine's network; except firewalls IPs
 	var cidrs []string
 
 	if idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
@@ -1295,7 +1293,22 @@ func makeBGPFilterMachine(m *metal.Machine, firewalls map[string]*metal.Machine,
 	}
 
 	for _, ip := range ips[m.Allocation.Project] {
-		// TODO: filter out firewall ips
+		net, ok := networks[ip.NetworkID]
+		if !ok {
+			continue
+		}
+
+		if net.NetworkType != metal.NetworkTypeExternal {
+			continue
+		}
+
+		if slices.ContainsFunc(ip.GetMachineIds(), func(id string) bool {
+			_, ok := firewalls[id]
+			return ok
+		}) {
+			continue
+		}
+
 		ipwithMask, err := ipWithMask(ip.IPAddress)
 		if err != nil {
 			return nil, err
