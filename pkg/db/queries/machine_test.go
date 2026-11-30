@@ -612,11 +612,11 @@ func TestMachineFirewallsFilter(t *testing.T) {
 	ctx := t.Context()
 
 	for _, m := range []*metal.Machine{
-		{ID: "fw-p1-a", PartitionID: "a", Allocation: &metal.MachineAllocation{Project: "p1", Role: metal.RoleFirewall}},
-		{ID: "fw-p2-a", PartitionID: "a", Allocation: &metal.MachineAllocation{Project: "p2", Role: metal.RoleFirewall}},
-		{ID: "fw-p1-b", PartitionID: "b", Allocation: &metal.MachineAllocation{Project: "p1", Role: metal.RoleFirewall}},
-		{ID: "m-p1-a", PartitionID: "a", Allocation: &metal.MachineAllocation{Project: "p1", Role: metal.RoleMachine}},
-		{ID: "free-a", PartitionID: "a"},
+		{ID: "fw-p1-a", Allocation: &metal.MachineAllocation{Project: "p1", Role: metal.RoleFirewall}},
+		{ID: "fw-p2-a", Allocation: &metal.MachineAllocation{Project: "p2", Role: metal.RoleFirewall}},
+		{ID: "fw-p1-b", Allocation: &metal.MachineAllocation{Project: "p1", Role: metal.RoleFirewall}},
+		{ID: "m-p1-a", Allocation: &metal.MachineAllocation{Project: "p1", Role: metal.RoleMachine}},
+		{ID: "free-a"},
 	} {
 		_, err := ds.Machine().Create(ctx, m)
 		require.NoError(t, err)
@@ -627,10 +627,21 @@ func TestMachineFirewallsFilter(t *testing.T) {
 		projects []string
 		want     []string
 	}{
-		{name: "one project, one partition", projects: []string{"p1"}, want: []string{"fw-p1-a"}},
-		{name: "many projects", projects: []string{"p1", "p2"}, want: []string{"fw-p1-a", "fw-p2-a"}},
-		{name: "many partitions", projects: []string{"p1"}, want: []string{"fw-p1-a", "fw-p1-b"}},
-		{name: "unknown project", projects: []string{"p3"}, want: nil},
+		{
+			name:     "one project",
+			projects: []string{"p1"},
+			want:     []string{"fw-p1-a", "fw-p1-b"},
+		},
+		{
+			name:     "many projects",
+			projects: []string{"p1", "p2"},
+			want:     []string{"fw-p1-a", "fw-p1-b", "fw-p2-a"},
+		},
+		{
+			name:     "unknown project",
+			projects: []string{"p3"},
+			want:     nil,
+		},
 	}
 
 	for _, tt := range tests {

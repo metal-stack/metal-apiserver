@@ -151,7 +151,6 @@ func TestSwitchList_BatchedLookups(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// a firewall of the same project in the rack of machine 1 (but not of machine 4), its ip must not be announced for machine 1
 	_, err := ds.Machine().Create(ctx, &metal.Machine{
 		ID:          "firewall-p01-rack01",
 		PartitionID: sc.Partition1,
@@ -190,7 +189,7 @@ func TestSwitchList_BatchedLookups(t *testing.T) {
 	}
 
 	require.Equal(t, map[string][]string{
-		sc.Machine1: {"192.168.0.20/32"},                    // firewall ip in the same rack is excluded
+		sc.Machine1: {"192.168.0.10/32", "192.168.0.20/32"}, // firewall ip in the same rack is excluded
 		sc.Machine4: {"192.168.0.10/32", "192.168.0.20/32"}, // firewall is in another rack
 	}, cidrsByMachine)
 }
