@@ -26,30 +26,16 @@ func BenchmarkMachineList(b *testing.B) {
 	dc := test.NewDatacenter(b)
 	defer dc.Close()
 	defer dc.Cleanup()
+
+	spec := &sc.DatacenterWithAllocations
+	spec.MachineFns = nil
+	spec.Machines = nil
+	for i := range benchMachines {
+		spec.Machines = append(spec.Machines, sc.MachineFunc(fmt.Sprintf("bench-machine-%d-%s", i, sc.Machine2), sc.Partition1, sc.SizeC1Large, "Tenant1Project1", "", metal.MachineLivelinessAlive, true))
+	}
 	dc.Create(&sc.DatacenterWithAllocations)
 
 	ctx := b.Context()
-	ds := dc.GetTestStore().GetDatastore()
-
-	templates, err := ds.Machine().List(ctx)
-	require.NoError(b, err)
-	require.NotEmpty(b, templates)
-
-	for i := range benchMachines - len(templates) {
-		tpl := templates[i%len(templates)]
-		m := *tpl
-		m.ID = fmt.Sprintf("bench-machine-%05d", i)
-		_, err := ds.Machine().Create(ctx, &m)
-		require.NoError(b, err)
-
-		if ev, err := ds.Event().Get(ctx, tpl.ID); err == nil {
-			e := *ev
-			e.ID = m.ID
-			_, err = ds.Event().Create(ctx, &e)
-			require.NoError(b, err)
-		}
-	}
-
 	store, reads := newCountingStore(dc)
 
 	reads.Store(0)
