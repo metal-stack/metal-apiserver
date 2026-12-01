@@ -779,11 +779,11 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() (err error) {
-		connectedMachines, err = getManyByID(gctx, r.s.ds.Machine(), machineIDs)
+		connectedMachines, err = getManyByIDs(gctx, r.s.ds.Machine(), machineIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		statuses, err = getManyByID(gctx, r.s.ds.SwitchStatus(), switchIDs)
+		statuses, err = getManyByIDs(gctx, r.s.ds.SwitchStatus(), switchIDs)
 		return err
 	})
 	g.Go(func() (err error) {

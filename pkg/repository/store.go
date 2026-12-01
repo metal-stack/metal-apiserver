@@ -589,7 +589,7 @@ func setUpdateMeta(u UpdateMessage, e Entity) error {
 	return nil
 }
 
-func getManyByID[E generic.Entity](ctx context.Context, s generic.Storage[E], ids []string) (map[string]E, error) {
+func getManyByIDs[E generic.Entity](ctx context.Context, s generic.Storage[E], ids []string) (map[string]E, error) {
 	// Note that rethinkdb limits arrays in a query to 100,000 elements by default (array_limit),
 	// so a call with more distinct ids fails.
 	ids = lo.Uniq(lo.Compact(ids))

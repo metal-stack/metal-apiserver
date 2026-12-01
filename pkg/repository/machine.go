@@ -365,27 +365,27 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() (err error) {
-		partitions, err = getManyByID(gctx, r.s.ds.Partition(), partitionIDs)
+		partitions, err = getManyByIDs(gctx, r.s.ds.Partition(), partitionIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		sizes, err = getManyByID(gctx, r.s.ds.Size(), sizeIDs)
+		sizes, err = getManyByIDs(gctx, r.s.ds.Size(), sizeIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		images, err = getManyByID(gctx, r.s.ds.Image(), imageIDs)
+		images, err = getManyByIDs(gctx, r.s.ds.Image(), imageIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		fsls, err = getManyByID(gctx, r.s.ds.FilesystemLayout(), fslIDs)
+		fsls, err = getManyByIDs(gctx, r.s.ds.FilesystemLayout(), fslIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		networks, err = getManyByID(gctx, r.s.ds.Network(), networkIDs)
+		networks, err = getManyByIDs(gctx, r.s.ds.Network(), networkIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		events, err = getManyByID(gctx, r.s.ds.Event(), machineIDs)
+		events, err = getManyByIDs(gctx, r.s.ds.Event(), machineIDs)
 		return err
 	})
 
