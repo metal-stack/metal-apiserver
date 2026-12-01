@@ -629,6 +629,11 @@ func TestProjectFirewallsFilter(t *testing.T) {
 	}{
 		{
 			name:     "no project",
+			projects: nil,
+			want:     nil,
+		},
+		{
+			name:     "empty project",
 			projects: []string{},
 			want:     nil,
 		},
