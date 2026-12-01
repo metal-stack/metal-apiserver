@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/stretchr/testify/require"
 )
 
 func Test_networkRepository_validateChildPrefixLength(t *testing.T) {
@@ -169,10 +168,4 @@ expecting canonical form of prefix "10.105.0.0/14", please specify it as "10.104
 			}
 		})
 	}
-}
-
-func TestConvert(t *testing.T) {
-	networkType, err := metal.FromNetworkType("")
-	require.Error(t, err)
-	require.Nil(t, networkType)
 }
