@@ -19,7 +19,7 @@ const (
 	// benchMachines is the total amount of machines, created by cloning the machines of the scenario
 	benchMachines = 1000
 	// benchSwitchReplicas is how often the switches of the scenario are replicated
-	benchSwitchReplicas = 10
+	benchSwitches = 10
 )
 
 func BenchmarkMachineList(b *testing.B) {
@@ -47,51 +47,54 @@ func BenchmarkMachineList(b *testing.B) {
 	}
 
 	b.ReportMetric(float64(reads.Load())/float64(b.N), "queries/op")
+
+	require.NoError(b, dc.Assert(nil))
 }
 
 func BenchmarkSwitchList(b *testing.B) {
+	const machinesPerSwitch = 32
+
 	dc := test.NewDatacenter(b)
 	defer dc.Close()
 	defer dc.Cleanup()
-	dc.Create(&sc.SwitchesWithMachinesDatacenter)
+
+	spec := &sc.SwitchesWithMachinesDatacenter
+
+	spec.MachineFns = nil
+	spec.Machines = nil
+	spec.Switches = nil
+
+	machineBatches := map[int][]string{}
+
+	for i := range benchSwitches * machinesPerSwitch {
+		var (
+			batch = i % machinesPerSwitch
+			name  = fmt.Sprintf("bench-machine-%d-%d", batch, i)
+		)
+
+		spec.Machines = append(spec.Machines, sc.MachineFunc(name, sc.Partition1, sc.SizeC1Large, fmt.Sprintf("p%d", batch), sc.ImageDebian11, metal.MachineLivelinessAlive, true))
+
+		machineBatches[batch] = append(machineBatches[batch], name)
+
+		spec.IPs = append(spec.IPs, &apiv2.IPServiceCreateRequest{
+			Project: fmt.Sprintf("p%d", i%20),
+			Network: sc.NetworkInternet,
+		})
+	}
+
+	for i := range benchSwitches {
+		var ports []string
+
+		for j := range machineBatches[i] {
+			ports = append(ports, fmt.Sprintf("Ethernet%d", j))
+		}
+
+		spec.Switches = append(spec.Switches, sc.SwitchFunc(fmt.Sprintf("bench-switch-%d", i), sc.Partition1, sc.SizeC1Large, ports, sc.SwitchOSSonic2021, apiv2.SwitchReplaceMode_SWITCH_REPLACE_MODE_OPERATIONAL, machineBatches[i]...))
+	}
+
+	dc.Create(spec)
 
 	ctx := b.Context()
-	ds := dc.GetTestStore().GetDatastore()
-
-	for _, id := range []string{sc.Machine1, sc.Machine4} {
-		m, err := ds.Machine().Get(ctx, id)
-		require.NoError(b, err)
-		m.Allocation = &metal.MachineAllocation{Project: "p1", Role: metal.RoleMachine}
-		require.NoError(b, ds.Machine().Update(ctx, m))
-	}
-
-	for i := range 200 {
-		_, err := ds.IP().Create(ctx, &metal.IP{
-			IPAddress:        fmt.Sprintf("192.168.%d.%d", i/250, i%250+1),
-			ProjectID:        fmt.Sprintf("p%d", i%20),
-			ParentPrefixCidr: "192.168.0.0/16"},
-		)
-		require.NoError(b, err)
-	}
-
-	templates, err := ds.Switch().List(ctx)
-	require.NoError(b, err)
-
-	for r := range benchSwitchReplicas {
-		if r == 0 {
-			continue
-		}
-
-		for _, tpl := range templates {
-			sw := *tpl
-			sw.ID = fmt.Sprintf("%s-bench-%d", tpl.ID, r)
-			_, err := ds.Switch().Create(ctx, &sw)
-			require.NoError(b, err)
-		}
-	}
-
-	total := len(templates) * benchSwitchReplicas
-
 	store, reads := newCountingStore(dc)
 
 	reads.Store(0)
@@ -99,8 +102,10 @@ func BenchmarkSwitchList(b *testing.B) {
 	for b.Loop() {
 		sws, err := store.Switch().List(ctx, &apiv2.SwitchQuery{})
 		require.NoError(b, err)
-		require.Len(b, sws, total)
+		require.Len(b, sws, benchSwitches)
 	}
 
 	b.ReportMetric(float64(reads.Load())/float64(b.N), "queries/op")
+
+	require.NoError(b, dc.Assert(nil))
 }
