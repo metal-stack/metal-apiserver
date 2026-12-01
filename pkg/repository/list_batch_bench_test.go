@@ -65,17 +65,13 @@ func BenchmarkSwitchList(b *testing.B) {
 		require.NoError(b, ds.Machine().Update(ctx, m))
 	}
 
-	var ips []*metal.IP
-
 	for i := range 200 {
-		ip, err := ds.IP().Create(ctx, &metal.IP{
+		_, err := ds.IP().Create(ctx, &metal.IP{
 			IPAddress:        fmt.Sprintf("192.168.%d.%d", i/250, i%250+1),
 			ProjectID:        fmt.Sprintf("p%d", i%20),
 			ParentPrefixCidr: "192.168.0.0/16"},
 		)
 		require.NoError(b, err)
-
-		ips = append(ips, ip)
 	}
 
 	templates, err := ds.Switch().List(ctx)
