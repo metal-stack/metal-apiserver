@@ -15,57 +15,57 @@ import (
 // be filled. Any unallocated (free) machine won't have such values.
 type Machine struct {
 	Base
-	Allocation   *MachineAllocation      `rethinkdb:"allocation" json:"allocation"`
-	PartitionID  string                  `rethinkdb:"partitionid" json:"partitionid"`
-	SizeID       string                  `rethinkdb:"sizeid" json:"sizeid"`
-	RackID       string                  `rethinkdb:"rackid" json:"rackid"`
-	RoomID       string                  `rethinkdb:"roomid" json:"roomid"`
-	Waiting      bool                    `rethinkdb:"waiting" json:"waiting"`
-	PreAllocated bool                    `rethinkdb:"preallocated" json:"preallocated"`
-	Hardware     MachineHardware         `rethinkdb:"hardware" json:"hardware"`
-	State        MachineState            `rethinkdb:"state" json:"state"`
-	LEDState     ChassisIdentifyLEDState `rethinkdb:"ledstate" json:"ledstate"`
-	Tags         []string                `rethinkdb:"tags" json:"tags"`
-	IPMI         IPMI                    `rethinkdb:"ipmi" json:"ipmi"`
-	BIOS         BIOS                    `rethinkdb:"bios" json:"bios"`
+	Allocation   *MachineAllocation      `json:"allocation"`
+	PartitionID  string                  `json:"partitionid"`
+	SizeID       string                  `json:"sizeid"`
+	RackID       string                  `json:"rackid"`
+	RoomID       string                  `json:"roomid"`
+	Waiting      bool                    `json:"waiting"`
+	PreAllocated bool                    `json:"preallocated"`
+	Hardware     MachineHardware         `json:"hardware"`
+	State        MachineState            `json:"state"`
+	LEDState     ChassisIdentifyLEDState `json:"ledstate"`
+	Tags         []string                `json:"tags"`
+	IPMI         IPMI                    `json:"ipmi"`
+	BIOS         BIOS                    `json:"bios"`
 }
 
 // A MachineAllocation stores the data which are only present for allocated machines.
 type MachineAllocation struct {
-	Creator     string    `rethinkdb:"creator" json:"creator"`
-	Created     time.Time `rethinkdb:"created" json:"created"`
-	Name        string    `rethinkdb:"name" json:"name"`
-	Description string    `rethinkdb:"description" json:"description"`
-	Project     string    `rethinkdb:"project" json:"project"`
-	ImageID     string    `rethinkdb:"imageid" json:"imageid"`
+	Creator     string    `json:"creator"`
+	Created     time.Time `json:"created"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Project     string    `json:"project"`
+	ImageID     string    `json:"imageid"`
 	// FIXME once we implement machine create, store the reference to the fsl instead of the whole copy here
-	FilesystemLayoutID string `rethinkdb:"filesystemlayoutid" json:"filesystemlayoutid"`
+	FilesystemLayoutID string `json:"filesystemlayoutid"`
 	// FIXME remove and replace with a reference
-	FilesystemLayout *FilesystemLayout `rethinkdb:"filesystemlayout" json:"filesystemlayout"`
-	MachineNetworks  []*MachineNetwork `rethinkdb:"networks" json:"networks"`
-	Hostname         string            `rethinkdb:"hostname" json:"hostname"`
-	SSHPubKeys       []string          `rethinkdb:"sshPubKeys" json:"sshPubKeys"`
-	UserData         string            `rethinkdb:"userdata" json:"userdata"`
-	ConsolePassword  string            `rethinkdb:"console_password" json:"console_password"`
-	Succeeded        bool              `rethinkdb:"succeeded" json:"succeeded"`
-	Role             Role              `rethinkdb:"role" json:"role"`
-	VPN              *MachineVPN       `rethinkdb:"vpn" json:"vpn"`
-	UUID             string            `rethinkdb:"uuid" json:"uuid"`
-	FirewallRules    *FirewallRules    `rethinkdb:"firewall_rules" json:"firewall_rules"`
-	DNSServers       DNSServers        `rethinkdb:"dns_servers" json:"dns_servers"`
-	NTPServers       NTPServers        `rethinkdb:"ntp_servers" json:"ntp_servers"`
-	Labels           map[string]string `rethinkdb:"labels" json:"labels"`
-	PlacementLabels  map[string]string `rethinkdb:"placement_labels" json:"placement_labels"`
+	FilesystemLayout *FilesystemLayout `json:"filesystemlayout"`
+	MachineNetworks  []*MachineNetwork `json:"networks"`
+	Hostname         string            `json:"hostname"`
+	SSHPubKeys       []string          `json:"sshPubKeys"`
+	UserData         string            `json:"userdata"`
+	ConsolePassword  string            `json:"console_password"`
+	Succeeded        bool              `json:"succeeded"`
+	Role             Role              `json:"role"`
+	VPN              *MachineVPN       `json:"vpn"`
+	UUID             string            `json:"uuid"`
+	FirewallRules    *FirewallRules    `json:"firewall_rules"`
+	DNSServers       DNSServers        `json:"dns_servers"`
+	NTPServers       NTPServers        `json:"ntp_servers"`
+	Labels           map[string]string `json:"labels"`
+	PlacementLabels  map[string]string `json:"placement_labels"`
 }
 
 // A MachineState describes the state of a machine. If the Value is AvailableState,
 // the machine will be available for allocation. In all other cases the allocation
 // must explicitly point to this machine.
 type MachineState struct {
-	Value              MState `rethinkdb:"value" json:"value"`
-	Description        string `rethinkdb:"description" json:"description"`
-	Issuer             string `rethinkdb:"issuer" json:"issuer"`
-	MetalHammerVersion string `rethinkdb:"metal_hammer_version" json:"metal_hammer_version"`
+	Value              MState `json:"value"`
+	Description        string `json:"description"`
+	Issuer             string `json:"issuer"`
+	MetalHammerVersion string `json:"metal_hammer_version"`
 }
 
 // A MState is an enum which indicates the state of a machine
@@ -91,23 +91,23 @@ var (
 )
 
 type FirewallRules struct {
-	Egress  []EgressRule  `rethinkdb:"egress" json:"egress"`
-	Ingress []IngressRule `rethinkdb:"ingress" json:"ingress"`
+	Egress  []EgressRule  `json:"egress"`
+	Ingress []IngressRule `json:"ingress"`
 }
 
 type EgressRule struct {
-	Protocol Protocol `rethinkdb:"protocol" json:"protocol"`
-	Ports    []int    `rethinkdb:"ports" json:"ports"`
-	To       []string `rethinkdb:"to" json:"to"`
-	Comment  string   `rethinkdb:"comment" json:"comment"`
+	Protocol Protocol `json:"protocol"`
+	Ports    []int    `json:"ports"`
+	To       []string `json:"to"`
+	Comment  string   `json:"comment"`
 }
 
 type IngressRule struct {
-	Protocol Protocol `rethinkdb:"protocol" json:"protocol"`
-	Ports    []int    `rethinkdb:"ports" json:"ports"`
-	To       []string `rethinkdb:"to" json:"to"`
-	From     []string `rethinkdb:"from" json:"from"`
-	Comment  string   `rethinkdb:"comment" json:"comment"`
+	Protocol Protocol `json:"protocol"`
+	Ports    []int    `json:"ports"`
+	To       []string `json:"to"`
+	From     []string `json:"from"`
+	Comment  string   `json:"comment"`
 }
 
 type Protocol string
@@ -227,44 +227,44 @@ func validateCIDRs(cidrs []string) error {
 
 // MachineNetwork stores the Network details of the machine
 type MachineNetwork struct {
-	NetworkID           string   `rethinkdb:"networkid" json:"networkid"`
-	Prefixes            []string `rethinkdb:"prefixes" json:"prefixes"`
-	IPs                 []string `rethinkdb:"ips" json:"ips"`
-	DestinationPrefixes []string `rethinkdb:"destinationprefixes" json:"destinationprefixes"`
-	Vrf                 uint     `rethinkdb:"vrf" json:"vrf"`
+	NetworkID           string   `json:"networkid"`
+	Prefixes            []string `json:"prefixes"`
+	IPs                 []string `json:"ips"`
+	DestinationPrefixes []string `json:"destinationprefixes"`
+	Vrf                 uint     `json:"vrf"`
 	// FIXME convert to new types
-	PrivatePrimary bool   `rethinkdb:"privateprimary" json:"privateprimary"`
-	Private        bool   `rethinkdb:"private" json:"private"`
-	ASN            uint32 `rethinkdb:"asn" json:"asn"`
-	Nat            bool   `rethinkdb:"nat" json:"nat"`
-	Underlay       bool   `rethinkdb:"underlay" json:"underlay"`
-	Shared         bool   `rethinkdb:"shared" json:"shared"`
+	PrivatePrimary bool   `json:"privateprimary"`
+	Private        bool   `json:"private"`
+	ASN            uint32 `json:"asn"`
+	Nat            bool   `json:"nat"`
+	Underlay       bool   `json:"underlay"`
+	Shared         bool   `json:"shared"`
 
 	// New network properties, keep the old for backward compatibility
-	ProjectID   string      `rethinkdb:"projectid" json:"projectid"`
-	NetworkType NetworkType `rethinkdb:"networktype" json:"networktype"`
-	NATType     NATType     `rethinkdb:"nattype" json:"nattype"`
+	ProjectID   string      `json:"projectid"`
+	NetworkType NetworkType `json:"networktype"`
+	NATType     NATType     `json:"nattype"`
 }
 
 // MachineHardware stores the data which is collected by our system on the hardware when it registers itself.
 type MachineHardware struct {
-	Memory    uint64        `rethinkdb:"memory" json:"memory"`
-	Nics      Nics          `rethinkdb:"network_interfaces" json:"network_interfaces"`
-	Disks     []BlockDevice `rethinkdb:"block_devices" json:"block_devices"`
-	MetalCPUs []MetalCPU    `rethinkdb:"cpus" json:"cpus"`
-	MetalGPUs []MetalGPU    `rethinkdb:"gpus" json:"gpus"`
+	Memory    uint64        `json:"memory"`
+	Nics      Nics          `json:"network_interfaces"`
+	Disks     []BlockDevice `json:"block_devices"`
+	MetalCPUs []MetalCPU    `json:"cpus"`
+	MetalGPUs []MetalGPU    `json:"gpus"`
 }
 
 type MetalCPU struct {
-	Vendor  string `rethinkdb:"vendor" json:"vendor"`
-	Model   string `rethinkdb:"model" json:"model"`
-	Cores   uint32 `rethinkdb:"cores" json:"cores"`
-	Threads uint32 `rethinkdb:"threads" json:"threads"`
+	Vendor  string `json:"vendor"`
+	Model   string `json:"model"`
+	Cores   uint32 `json:"cores"`
+	Threads uint32 `json:"threads"`
 }
 
 type MetalGPU struct {
-	Vendor string `rethinkdb:"vendor" json:"vendor"`
-	Model  string `rethinkdb:"model" json:"model"`
+	Vendor string `json:"vendor"`
+	Model  string `json:"model"`
 }
 
 // MachineLiveliness indicates the liveliness of a machine
@@ -281,81 +281,81 @@ const (
 
 // BlockDevice information.
 type BlockDevice struct {
-	Name string `rethinkdb:"name" json:"name"`
-	Size uint64 `rethinkdb:"size" json:"size"`
+	Name string `json:"name"`
+	Size uint64 `json:"size"`
 }
 
 // Fru (Field Replaceable Unit) data
 type Fru struct {
-	ChassisPartNumber   string `rethinkdb:"chassis_part_number" json:"chassis_part_number"`
-	ChassisPartSerial   string `rethinkdb:"chassis_part_serial" json:"chassis_part_serial"`
-	BoardMfg            string `rethinkdb:"board_mfg" json:"board_mfg"`
-	BoardMfgSerial      string `rethinkdb:"board_mfg_serial" json:"board_mfg_serial"`
-	BoardPartNumber     string `rethinkdb:"board_part_number" json:"board_part_number"`
-	ProductManufacturer string `rethinkdb:"product_manufacturer" json:"product_manufacturer"`
-	ProductPartNumber   string `rethinkdb:"product_part_number" json:"product_part_number"`
-	ProductSerial       string `rethinkdb:"product_serial" json:"product_serial"`
+	ChassisPartNumber   string `json:"chassis_part_number"`
+	ChassisPartSerial   string `json:"chassis_part_serial"`
+	BoardMfg            string `json:"board_mfg"`
+	BoardMfgSerial      string `json:"board_mfg_serial"`
+	BoardPartNumber     string `json:"board_part_number"`
+	ProductManufacturer string `json:"product_manufacturer"`
+	ProductPartNumber   string `json:"product_part_number"`
+	ProductSerial       string `json:"product_serial"`
 }
 
 // IPMI connection data
 type IPMI struct {
 	// Address is host:port of the connection to the ipmi BMC, host can be either a ip address or a hostname
-	Address       string        `rethinkdb:"address" json:"address"`
-	MacAddress    string        `rethinkdb:"mac" json:"mac"`
-	User          string        `rethinkdb:"user" json:"user"`
-	Password      string        `rethinkdb:"password" json:"password"`
-	Interface     string        `rethinkdb:"interface" json:"interface"`
-	Fru           Fru           `rethinkdb:"fru" json:"fru"`
-	BMCVersion    string        `rethinkdb:"bmcversion" json:"bmcversion"`
-	PowerState    string        `rethinkdb:"powerstate" json:"powerstate"`
-	PowerMetric   *PowerMetric  `rethinkdb:"powermetric" json:"powermetric"`
-	PowerSupplies PowerSupplies `rethinkdb:"powersupplies" json:"powersupplies"`
-	LastUpdated   time.Time     `rethinkdb:"last_updated" json:"last_updated"`
+	Address       string        `json:"address"`
+	MacAddress    string        `json:"mac"`
+	User          string        `json:"user"`
+	Password      string        `json:"password"`
+	Interface     string        `json:"interface"`
+	Fru           Fru           `json:"fru"`
+	BMCVersion    string        `json:"bmcversion"`
+	PowerState    string        `json:"powerstate"`
+	PowerMetric   *PowerMetric  `json:"powermetric"`
+	PowerSupplies PowerSupplies `json:"powersupplies"`
+	LastUpdated   time.Time     `json:"last_updated"`
 }
 
 type PowerMetric struct {
 	// AverageConsumedWatts shall represent the
 	// average power level that occurred averaged over the last IntervalInMin
 	// minutes.
-	AverageConsumedWatts float32 `rethinkdb:"averageconsumedwatts" json:"averageconsumedwatts"`
+	AverageConsumedWatts float32 `json:"averageconsumedwatts"`
 	// IntervalInMin shall represent the time
 	// interval (or window), in minutes, in which the PowerMetrics properties
 	// are measured over.
 	// Should be an integer, but some Dell implementations return as a float.
-	IntervalInMin float32 `rethinkdb:"intervalinmin" json:"intervalinmin"`
+	IntervalInMin float32 `json:"intervalinmin"`
 	// MaxConsumedWatts shall represent the
 	// maximum power level in watts that occurred within the last
 	// IntervalInMin minutes.
-	MaxConsumedWatts float32 `rethinkdb:"maxconsumedwatts" json:"maxconsumedwatts"`
+	MaxConsumedWatts float32 `json:"maxconsumedwatts"`
 	// MinConsumedWatts shall represent the
 	// minimum power level in watts that occurred within the last
 	// IntervalInMin minutes.
-	MinConsumedWatts float32 `rethinkdb:"minconsumedwatts" json:"minconsumedwatts"`
+	MinConsumedWatts float32 `json:"minconsumedwatts"`
 }
 
 type PowerSupplies []PowerSupply
 type PowerSupply struct {
 	// Status shall contain any status or health properties
 	// of the resource.
-	Status PowerSupplyStatus `rethinkdb:"status" json:"status"`
+	Status PowerSupplyStatus `json:"status"`
 }
 type PowerSupplyStatus struct {
-	Health string `rethinkdb:"health" json:"health"`
-	State  string `rethinkdb:"state" json:"state"`
+	Health string `json:"health"`
+	State  string `json:"state"`
 }
 
 // BIOS contains machine bios information
 type BIOS struct {
-	Version string `rethinkdb:"version" json:"version"`
-	Vendor  string `rethinkdb:"vendor" json:"vendor"`
-	Date    string `rethinkdb:"date" json:"date"`
+	Version string `json:"version"`
+	Vendor  string `json:"vendor"`
+	Date    string `json:"date"`
 }
 
 type MachineVPN struct {
-	ControlPlaneAddress string   `rethinkdb:"address" json:"address"`
-	AuthKey             string   `rethinkdb:"auth_key" json:"auth_key"`
-	Connected           bool     `rethinkdb:"connected" json:"connected"`
-	IPs                 []string `rethinkdb:"ips" json:"ips"`
+	ControlPlaneAddress string   `json:"address"`
+	AuthKey             string   `json:"auth_key"`
+	Connected           bool     `json:"connected"`
+	IPs                 []string `json:"ips"`
 }
 
 // LEDState is the state of the LED of the Machine
@@ -382,8 +382,8 @@ func LEDStateFrom(name string) (LEDState, error) {
 
 // A ChassisIdentifyLEDState describes the state of a chassis identify LED, i.e. LED-ON/LED-OFF.
 type ChassisIdentifyLEDState struct {
-	Value       LEDState `rethinkdb:"value" json:"value"`
-	Description string   `rethinkdb:"description" json:"description"`
+	Value       LEDState `json:"value"`
+	Description string   `json:"description"`
 }
 
 func (n *MachineNetwork) ContainsIP(ip string) bool {

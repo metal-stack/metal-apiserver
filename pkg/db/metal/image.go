@@ -10,18 +10,18 @@ import (
 // An Image describes an image which could be used for provisioning.
 type Image struct {
 	Base
-	URL      string                    `rethinkdb:"url" json:"url"`
-	Labels   map[string]string         `rethinkdb:"labels" json:"labels"`
-	Features map[ImageFeatureType]bool `rethinkdb:"features" json:"features"`
+	URL      string                    `json:"url"`
+	Labels   map[string]string         `json:"labels"`
+	Features map[ImageFeatureType]bool `json:"features"`
 	// OS is parsed from id and is the first part, specifies operating system derivate, internal usage only
-	OS string `rethinkdb:"os" json:"os"`
+	OS string `json:"os"`
 	// Version is parsed from id and is the second part, specifies operating system version, internal usage only
-	Version string `rethinkdb:"version" json:"version"`
+	Version string `json:"version"`
 	// ExpirationDate defines the time in the future, when this image is not considered for machine allocations anymore
-	ExpirationDate time.Time `rethinkdb:"expirationDate" json:"expirationDate"`
+	ExpirationDate time.Time `json:"expirationDate"`
 	// Classification defines the state of a version (preview, supported, deprecated)
 	// only informational, no action depending on the classification done
-	Classification VersionClassification `rethinkdb:"classification" json:"classification"`
+	Classification VersionClassification `json:"classification"`
 }
 
 // DefaultImageExpiration if not specified images will last for about 3 month

@@ -21,7 +21,7 @@ type SizeImageConstraint struct {
 	// images:
 	//    ubuntu: ">= 20.04.20211011"
 	//    debian: ">= 10.0.20210101"
-	Images map[string]string `rethinkdb:"images" json:"images"`
+	Images map[string]string `json:"images"`
 }
 
 // SizeImageConstraints is a slice of ImageConstraint

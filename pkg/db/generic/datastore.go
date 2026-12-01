@@ -11,6 +11,10 @@ import (
 
 const demotedUser = "metal"
 
+func init() {
+	r.SetTags("json")
+}
+
 type (
 	datastore struct {
 		log           *slog.Logger

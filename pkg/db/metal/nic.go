@@ -4,14 +4,14 @@ import "github.com/samber/lo"
 
 type (
 	Nic struct {
-		MacAddress   string              `rethinkdb:"macAddress" json:"macAddress"`
-		Name         string              `rethinkdb:"name" json:"name"`
-		Identifier   string              `rethinkdb:"identifier" json:"identifier"`
-		Vrf          string              `rethinkdb:"vrf" json:"vrf"`
-		Neighbors    Nics                `rethinkdb:"neighbors" json:"neighbors"`
-		Hostname     string              `rethinkdb:"hostname" json:"hostname"`
-		State        *NicState           `rethinkdb:"state" json:"state"`
-		BGPPortState *SwitchBGPPortState `rethinkdb:"bgpPortState" json:"bgpPortState"`
+		MacAddress   string              `json:"macAddress"`
+		Name         string              `json:"name"`
+		Identifier   string              `json:"identifier"`
+		Vrf          string              `json:"vrf"`
+		Neighbors    Nics                `json:"neighbors"`
+		Hostname     string              `json:"hostname"`
+		State        *NicState           `json:"state"`
+		BGPPortState *SwitchBGPPortState `json:"bgpPortState"`
 	}
 
 	Nics []Nic
@@ -19,8 +19,8 @@ type (
 	NicMap map[string]*Nic
 
 	NicState struct {
-		Desired *SwitchPortStatus `rethinkdb:"desired" json:"desired"`
-		Actual  SwitchPortStatus  `rethinkdb:"actual" json:"actual"`
+		Desired *SwitchPortStatus `json:"desired"`
+		Actual  SwitchPortStatus  `json:"actual"`
 	}
 
 	BGPState         string

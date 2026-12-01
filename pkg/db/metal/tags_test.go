@@ -2,11 +2,10 @@ package metal
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 )
 
-func TestJSONTagsMatchRethinkDBTags(t *testing.T) {
+func TestEntitiesHaveJSONTags(t *testing.T) {
 	entities := []any{
 		IP{},
 		Machine{},
@@ -41,14 +40,15 @@ func TestJSONTagsMatchRethinkDBTags(t *testing.T) {
 			}
 
 			fieldPath := path + "." + field.Name
-			rethinkTag, hasRethinkTag := field.Tag.Lookup("rethinkdb")
-			jsonTag, hasJSONTag := field.Tag.Lookup("json")
 
-			switch {
-			case hasRethinkTag != hasJSONTag:
-				t.Errorf("%s: rethinkdb tag %q and json tag %q must either both be set or both be omitted", fieldPath, rethinkTag, jsonTag)
-			case tagName(rethinkTag) != tagName(jsonTag):
-				t.Errorf("%s: json tag name %q differs from rethinkdb tag name %q", fieldPath, tagName(jsonTag), tagName(rethinkTag))
+			if _, ok := field.Tag.Lookup("json"); !ok && !field.Anonymous {
+				t.Errorf("%s: json tag is missing", fieldPath)
+			}
+
+			for _, key := range []string{"rethinkdb", "gorethink"} {
+				if tag, ok := field.Tag.Lookup(key); ok {
+					t.Errorf("%s: %s tag %q is not allowed, use the json tag instead", fieldPath, key, tag)
+				}
 			}
 
 			check(field.Type, fieldPath)
@@ -59,9 +59,4 @@ func TestJSONTagsMatchRethinkDBTags(t *testing.T) {
 		typ := reflect.TypeOf(e)
 		check(typ, typ.Name())
 	}
-}
-
-func tagName(tag string) string {
-	name, _, _ := strings.Cut(tag, ",")
-	return name
 }

@@ -15,44 +15,43 @@ import (
 type (
 	Switch struct {
 		Base
-		Rack               string            `rethinkdb:"rackid" json:"rackid"`
-		Room               string            `rethinkdb:"roomid" json:"roomid"`
-		Partition          string            `rethinkdb:"partitionid" json:"partitionid"`
-		ReplaceMode        SwitchReplaceMode `rethinkdb:"mode" json:"mode"`
-		ManagementIP       string            `rethinkdb:"management_ip" json:"management_ip"`
-		ManagementUser     string            `rethinkdb:"management_user" json:"management_user"`
-		ConsoleCommand     string            `rethinkdb:"console_command" json:"console_command"`
-		OS                 *SwitchOS         `rethinkdb:"os" json:"os"`
-		Nics               Nics              `rethinkdb:"network_interfaces" json:"network_interfaces"`
-		MachineConnections ConnectionMap     `rethinkdb:"machineconnections" json:"machineconnections"`
+		Rack               string            `json:"rackid"`
+		Room               string            `json:"roomid"`
+		Partition          string            `json:"partitionid"`
+		ReplaceMode        SwitchReplaceMode `json:"mode"`
+		ManagementIP       string            `json:"management_ip"`
+		ManagementUser     string            `json:"management_user"`
+		ConsoleCommand     string            `json:"console_command"`
+		OS                 *SwitchOS         `json:"os"`
+		Nics               Nics              `json:"network_interfaces"`
+		MachineConnections ConnectionMap     `json:"machineconnections"`
 	}
 
 	SwitchStatus struct {
 		Base
-		LastSync      *SwitchSync `rethinkdb:"last_sync" json:"last_sync"`
-		LastSyncError *SwitchSync `rethinkdb:"last_sync_error" json:"last_sync_error"`
+		LastSync      *SwitchSync `json:"last_sync"`
+		LastSyncError *SwitchSync `json:"last_sync_error"`
 	}
 
 	SwitchBGPPortState struct {
-		// FIXME add rethinkdb annotations, check against existing database entries
-		Neighbor              string
-		PeerGroup             string
-		VrfName               string
-		BgpState              BGPState
-		BgpTimerUpEstablished uint64
-		SentPrefixCounter     uint64
-		AcceptedPrefixCounter uint64
+		Neighbor              string   `json:"Neighbor"`
+		PeerGroup             string   `json:"PeerGroup"`
+		VrfName               string   `json:"VrfName"`
+		BgpState              BGPState `json:"BgpState"`
+		BgpTimerUpEstablished uint64   `json:"BgpTimerUpEstablished"`
+		SentPrefixCounter     uint64   `json:"SentPrefixCounter"`
+		AcceptedPrefixCounter uint64   `json:"AcceptedPrefixCounter"`
 	}
 
 	SwitchSync struct {
-		Time     time.Time     `rethinkdb:"time" json:"time"`
-		Duration time.Duration `rethinkdb:"duration" json:"duration"`
-		Error    *string       `rethinkdb:"error" json:"error"`
+		Time     time.Time     `json:"time"`
+		Duration time.Duration `json:"duration"`
+		Error    *string       `json:"error"`
 	}
 
 	Connection struct {
-		Nic       Nic    `rethinkdb:"nic" json:"nic"`
-		MachineID string `rethinkdb:"machineid" json:"machineid"`
+		Nic       Nic    `json:"nic"`
+		MachineID string `json:"machineid"`
 	}
 	Connections []Connection
 
@@ -60,9 +59,9 @@ type (
 	ConnectionMap map[string]Connections
 
 	SwitchOS struct {
-		Vendor           SwitchOSVendor `rethinkdb:"vendor" json:"vendor"`
-		Version          string         `rethinkdb:"version" json:"version"`
-		MetalCoreVersion string         `rethinkdb:"metal_core_version" json:"metal_core_version"`
+		Vendor           SwitchOSVendor `json:"vendor"`
+		Version          string         `json:"version"`
+		MetalCoreVersion string         `json:"metal_core_version"`
 	}
 
 	SwitchReplaceMode string

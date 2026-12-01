@@ -10,11 +10,11 @@ import (
 // SizeReservation defines a reservation of a size for machine allocations
 type SizeReservation struct {
 	Base
-	SizeID       string            `rethinkdb:"sizeid" json:"sizeid"`
-	Amount       int               `rethinkdb:"amount" json:"amount"`
-	ProjectID    string            `rethinkdb:"projectid" json:"projectid"`
-	PartitionIDs []string          `rethinkdb:"partitionids" json:"partitionids"`
-	Labels       map[string]string `rethinkdb:"labels" json:"labels"`
+	SizeID       string            `json:"sizeid"`
+	Amount       int               `json:"amount"`
+	ProjectID    string            `json:"projectid"`
+	PartitionIDs []string          `json:"partitionids"`
+	Labels       map[string]string `json:"labels"`
 }
 
 func SizeReservationsBySize(rs []*SizeReservation) map[string][]*SizeReservation {
