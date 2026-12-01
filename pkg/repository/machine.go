@@ -397,7 +397,6 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 		return nil, err
 	}
 
-
 	for id, p := range partitions {
 		converted, err := r.s.Partition().AdditionalMethods().convertToProto(ctx, p)
 		if err != nil {

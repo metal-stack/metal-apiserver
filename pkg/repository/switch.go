@@ -819,7 +819,7 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 	})
 	g.Go(func() (err error) {
 		// only firewalls are relevant for the bgp filter, so fetch all of them at once and group them in memory
-		firewalls, err = r.s.ds.Machine().List(gctx, queries.MachineFirewallsFilter(projects))
+		firewalls, err = r.s.ds.Machine().List(gctx, queries.ProjectFirewallsFilter(projects))
 		return err
 	})
 

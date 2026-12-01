@@ -604,7 +604,7 @@ func TestMachineFilter(t *testing.T) {
 	}
 }
 
-func TestMachineFirewallsFilter(t *testing.T) {
+func TestProjectFirewallsFilter(t *testing.T) {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ds, _, rethinkCloser := test.StartRethink(t, log)
 	defer rethinkCloser()
@@ -628,6 +628,11 @@ func TestMachineFirewallsFilter(t *testing.T) {
 		want     []string
 	}{
 		{
+			name:     "no project",
+			projects: []string{},
+			want:     nil,
+		},
+		{
 			name:     "one project",
 			projects: []string{"p1"},
 			want:     []string{"fw-p1-a", "fw-p1-b"},
@@ -646,7 +651,7 @@ func TestMachineFirewallsFilter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ms, err := ds.Machine().List(ctx, queries.MachineFirewallsFilter(tt.projects))
+			ms, err := ds.Machine().List(ctx, queries.ProjectFirewallsFilter(tt.projects))
 			require.NoError(t, err)
 
 			var got []string

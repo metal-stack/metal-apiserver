@@ -19,8 +19,8 @@ func MachineProjectScoped(project string) func(q r.Term) r.Term {
 	}
 }
 
-// MachineFirewallsFilter returns all firewalls which are allocated in one of the given projects and are located in one of the given partitions.
-func MachineFirewallsFilter(projects []string) func(q r.Term) r.Term {
+// ProjectFirewallsFilter returns all firewalls which are allocated in one of the given projects.
+func ProjectFirewallsFilter(projects []string) func(q r.Term) r.Term {
 	return func(q r.Term) r.Term {
 		return q.Filter(func(row r.Term) r.Term {
 			return row.HasFields("allocation")
