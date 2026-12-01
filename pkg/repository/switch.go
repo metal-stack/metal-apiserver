@@ -763,9 +763,9 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 
 		connectedMachines map[string]*metal.Machine
 		statuses          map[string]*metal.SwitchStatus
-		networks          []*metal.Network
-		ips               []*metal.IP
-		firewalls         []*metal.Machine
+		networks          metal.NetworkMap
+		ips               metal.IPsMap
+		firewalls         map[string]*metal.Machine
 	)
 
 	for _, sw := range sws {
@@ -782,13 +782,21 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 		connectedMachines, err = getManyByIDs(gctx, r.s.ds.Machine(), machineIDs)
 		return err
 	})
+
 	g.Go(func() (err error) {
 		statuses, err = getManyByIDs(gctx, r.s.ds.SwitchStatus(), switchIDs)
 		return err
 	})
+
 	g.Go(func() (err error) {
-		networks, err = r.s.ds.Network().List(gctx)
-		return err
+		nws, err := r.s.ds.Network().List(gctx)
+		if err != nil {
+			return err
+		}
+
+		networks = metal.NetworksById(nws)
+
+		return nil
 	})
 
 	if err := g.Wait(); err != nil {
@@ -807,20 +815,32 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 		return &switchLookup{
 			connectedMachines: connectedMachines,
 			statuses:          statuses,
-			networks:          metal.NetworksById(networks),
+			networks:          networks,
 		}, nil
 	}
 
 	g, gctx = errgroup.WithContext(ctx)
 
 	g.Go(func() (err error) {
-		ips, err = r.s.ds.IP().List(gctx, queries.IPProjectsFilter(projects))
-		return err
+		addresses, err := r.s.ds.IP().List(gctx, queries.IPProjectsFilter(projects))
+		if err != nil {
+			return err
+		}
+
+		ips = metal.IPsByProject(addresses)
+
+		return nil
 	})
+
 	g.Go(func() (err error) {
-		// only firewalls are relevant for the bgp filter, so fetch all of them at once and group them in memory
-		firewalls, err = r.s.ds.Machine().List(gctx, queries.ProjectFirewallsFilter(projects))
-		return err
+		fws, err := r.s.ds.Machine().List(gctx, queries.ProjectFirewallsFilter(projects))
+		if err != nil {
+			return err
+		}
+
+		firewalls = lo.KeyBy(fws, func(m *metal.Machine) string { return m.GetID() })
+
+		return nil
 	})
 
 	if err := g.Wait(); err != nil {
@@ -830,9 +850,9 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 	return &switchLookup{
 		connectedMachines: connectedMachines,
 		statuses:          statuses,
-		networks:          metal.NetworksById(networks),
-		ips:               metal.IPsByProject(ips),
-		firewalls:         lo.KeyBy(firewalls, func(m *metal.Machine) string { return m.GetID() }),
+		networks:          networks,
+		ips:               ips,
+		firewalls:         firewalls,
 	}, nil
 }
 
