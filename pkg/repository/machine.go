@@ -334,12 +334,12 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 	var (
 		partitionIDs, sizeIDs, imageIDs, fslIDs, networkIDs, machineIDs []string
 
-		lookup = &machineLookup{
-			partitions: map[string]*apiv2.Partition{},
-			sizes:      map[string]*apiv2.Size{},
-			images:     map[string]*apiv2.Image{},
-			fsls:       map[string]*apiv2.FilesystemLayout{},
-		}
+		partitions map[string]*metal.Partition
+		sizes      map[string]*metal.Size
+		images     map[string]*metal.Image
+		fsls       map[string]*metal.FilesystemLayout
+		networks   map[string]*metal.Network
+		events     map[string]*metal.ProvisioningEventContainer
 	)
 
 	for _, m := range ms {
@@ -352,21 +352,17 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 		}
 
 		imageIDs = append(imageIDs, m.Allocation.ImageID)
+
 		if m.Allocation.FilesystemLayout != nil {
 			fslIDs = append(fslIDs, m.Allocation.FilesystemLayout.ID)
 		}
+
 		for _, nw := range m.Allocation.MachineNetworks {
 			networkIDs = append(networkIDs, nw.NetworkID)
 		}
 	}
 
-	var (
-		g, gctx    = errgroup.WithContext(ctx)
-		partitions map[string]*metal.Partition
-		sizes      map[string]*metal.Size
-		images     map[string]*metal.Image
-		fsls       map[string]*metal.FilesystemLayout
-	)
+	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() (err error) {
 		partitions, err = getManyByID(gctx, r.s.ds.Partition(), partitionIDs)
@@ -385,11 +381,11 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 		return err
 	})
 	g.Go(func() (err error) {
-		lookup.networks, err = getManyByID(gctx, r.s.ds.Network(), networkIDs)
+		networks, err = getManyByID(gctx, r.s.ds.Network(), networkIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		lookup.events, err = getManyByID(gctx, r.s.ds.Event(), machineIDs)
+		events, err = getManyByID(gctx, r.s.ds.Event(), machineIDs)
 		return err
 	})
 
@@ -397,36 +393,53 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 		return nil, err
 	}
 
+	var (
+		convertedPartitions = map[string]*apiv2.Partition{}
+		convertedSizes      = map[string]*apiv2.Size{}
+		convertedImages     = map[string]*apiv2.Image{}
+		convertedFsls       = map[string]*apiv2.FilesystemLayout{}
+	)
+
 	for id, p := range partitions {
 		converted, err := r.s.Partition().AdditionalMethods().convertToProto(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		lookup.partitions[id] = converted
+		convertedPartitions[id] = converted
 	}
+
 	for id, size := range sizes {
 		converted, err := r.s.Size().AdditionalMethods().convertToProto(ctx, size)
 		if err != nil {
 			return nil, err
 		}
-		lookup.sizes[id] = converted
+		convertedSizes[id] = converted
 	}
+
 	for id, image := range images {
 		converted, err := r.s.Image().AdditionalMethods().convertToProto(ctx, image)
 		if err != nil {
 			return nil, err
 		}
-		lookup.images[id] = converted
+		convertedImages[id] = converted
 	}
+
 	for id, fsl := range fsls {
 		converted, err := r.s.FilesystemLayout().AdditionalMethods().convertToProto(ctx, fsl)
 		if err != nil {
 			return nil, err
 		}
-		lookup.fsls[id] = converted
+		convertedFsls[id] = converted
 	}
 
-	return lookup, nil
+	return &machineLookup{
+		networks:   networks,
+		events:     events,
+		partitions: convertedPartitions,
+		sizes:      convertedSizes,
+		images:     convertedImages,
+		fsls:       convertedFsls,
+	}, nil
 }
 
 func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine) (*apiv2.Machine, error) {

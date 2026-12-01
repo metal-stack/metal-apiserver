@@ -746,8 +746,6 @@ func (r *switchRepository) convertToInternal(sw *apiv2.Switch) (*metal.Switch, e
 	}, nil
 }
 
-// switchLookup holds all entities which are required to convert switches to their api representation.
-// It is filled once per conversion batch so that converting many switches does not issue backend calls per switch or per nic.
 type switchLookup struct {
 	connectedMachines map[string]*metal.Machine
 	statuses          map[string]*metal.SwitchStatus
@@ -760,27 +758,32 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 	var (
 		switchIDs  []string
 		machineIDs []string
-		lookup     = &switchLookup{
-			firewalls: map[string]*metal.Machine{},
-			ips:       metal.IPsMap{},
-		}
-		g, gctx  = errgroup.WithContext(ctx)
-		networks []*metal.Network
+
+		projects []string
+
+		connectedMachines map[string]*metal.Machine
+		statuses          map[string]*metal.SwitchStatus
+		networks          []*metal.Network
+		ips               []*metal.IP
+		firewalls         []*metal.Machine
 	)
 
 	for _, sw := range sws {
 		switchIDs = append(switchIDs, sw.ID)
+
 		for _, c := range lo.Flatten(lo.Values(sw.MachineConnections)) {
 			machineIDs = append(machineIDs, c.MachineID)
 		}
 	}
 
+	g, gctx := errgroup.WithContext(ctx)
+
 	g.Go(func() (err error) {
-		lookup.connectedMachines, err = getManyByID(gctx, r.s.ds.Machine(), machineIDs)
+		connectedMachines, err = getManyByID(gctx, r.s.ds.Machine(), machineIDs)
 		return err
 	})
 	g.Go(func() (err error) {
-		lookup.statuses, err = getManyByID(gctx, r.s.ds.SwitchStatus(), switchIDs)
+		statuses, err = getManyByID(gctx, r.s.ds.SwitchStatus(), switchIDs)
 		return err
 	})
 	g.Go(func() (err error) {
@@ -792,24 +795,21 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 		return nil, err
 	}
 
-	lookup.networks = metal.NetworksById(networks)
-
-	var projects []string
-	for _, m := range lookup.connectedMachines {
+	for _, m := range connectedMachines {
 		if m.Allocation != nil {
 			projects = append(projects, m.Allocation.Project)
 		}
 	}
+
 	projects = lo.Uniq(projects)
 
 	if len(projects) == 0 {
-		return lookup, nil
+		return &switchLookup{
+			connectedMachines: connectedMachines,
+			statuses:          statuses,
+			networks:          metal.NetworksById(networks),
+		}, nil
 	}
-
-	var (
-		ips       []*metal.IP
-		firewalls []*metal.Machine
-	)
 
 	g, gctx = errgroup.WithContext(ctx)
 
@@ -827,13 +827,13 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 		return nil, err
 	}
 
-	lookup.ips = metal.IPsByProject(ips)
-
-	for _, fw := range firewalls {
-		lookup.firewalls[fw.ID] = fw
-	}
-
-	return lookup, nil
+	return &switchLookup{
+		connectedMachines: connectedMachines,
+		statuses:          statuses,
+		networks:          metal.NetworksById(networks),
+		ips:               metal.IPsByProject(ips),
+		firewalls:         lo.KeyBy(firewalls, func(m *metal.Machine) string { return m.GetID() }),
+	}, nil
 }
 
 func (r *switchRepository) convertToProto(ctx context.Context, sw *metal.Switch) (*apiv2.Switch, error) {
