@@ -590,8 +590,9 @@ func setUpdateMeta(u UpdateMessage, e Entity) error {
 }
 
 func getManyByIDs[E generic.Entity](ctx context.Context, s generic.Storage[E], ids []string) (map[string]E, error) {
+	// TODO: maybe put this info to troubleshooting guide and not here:
 	// Note that rethinkdb limits arrays in a query to 100,000 elements by default (array_limit),
-	// so a call with more distinct ids fails.
+	// so a call with more distinct ids fails. We would need to implement chunking to support higher entity counts.
 	ids = lo.Uniq(lo.Compact(ids))
 	if len(ids) == 0 {
 		return map[string]E{}, nil
