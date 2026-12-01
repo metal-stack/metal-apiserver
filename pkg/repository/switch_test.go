@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +8,7 @@ import (
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/api/go/tag"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -108,104 +108,6 @@ func Test_updateNicNames(t *testing.T) {
 	}
 }
 
-func Test_makeBGPFilter(t *testing.T) {
-	tests := []struct {
-		name     string
-		m        *metal.Machine
-		vrf      string
-		networks []*metal.Network
-		ips      []*metal.IP
-		want     *apiv2.BGPFilter
-		wantErr  bool
-	}{
-		{
-			name:     "no allocation",
-			m:        &metal.Machine{},
-			networks: []*metal.Network{},
-			ips:      []*metal.IP{},
-			want:     &apiv2.BGPFilter{},
-			wantErr:  false,
-		},
-		{
-			name: "firewall with no vrf",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					Role: metal.RoleFirewall,
-				},
-			},
-			want:    &apiv2.BGPFilter{},
-			wantErr: false,
-		},
-		{
-			name: "firewall in default vrf",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					Role: metal.RoleFirewall,
-					MachineNetworks: []*metal.MachineNetwork{
-						{
-							Underlay: true,
-							IPs:      []string{"1.1.1.1", "2.2.2.2"},
-						},
-						{
-							Vrf: 200,
-						},
-					},
-				},
-			},
-			vrf:      "default",
-			networks: []*metal.Network{},
-			ips:      []*metal.IP{},
-			want: &apiv2.BGPFilter{
-				Cidrs: []string{"1.1.1.1/32", "2.2.2.2/32"},
-				Vnis:  []string{"200"},
-			},
-			wantErr: false,
-		},
-		{
-			name: "machine filter",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					Role: metal.RoleMachine,
-					MachineNetworks: []*metal.MachineNetwork{
-						{
-							Private:   true,
-							Prefixes:  []string{"1.1.1.1/32", "2.2.2.0/24"},
-							NetworkID: "private-1",
-						},
-					},
-				},
-			},
-			networks: []*metal.Network{
-				{
-					ID:              "private-1",
-					ParentNetworkID: "private",
-				},
-				{
-					ID: "private",
-				},
-			},
-			ips: []*metal.IP{},
-			want: &apiv2.BGPFilter{
-				Cidrs: []string{"1.1.1.1/32", "2.2.2.0/24"},
-				Vnis:  []string{},
-			},
-			wantErr: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := makeBGPFilter(tt.m, nil, tt.vrf, tt.networks, tt.ips)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("makeBGPFilter() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if diff := cmp.Diff(tt.want, got, protocmp.Transform()); diff != "" {
-				t.Errorf("makeBGPFilter() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func Test_makeBGPFilterFirewall(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -269,13 +171,13 @@ func Test_makeBGPFilterFirewall(t *testing.T) {
 
 func Test_makeBGPFilterMachine(t *testing.T) {
 	tests := []struct {
-		name            string
-		m               *metal.Machine
-		projectMachines []*metal.Machine
-		networks        metal.NetworkMap
-		ips             metal.IPsMap
-		want            *apiv2.BGPFilter
-		wantErr         error
+		name      string
+		m         *metal.Machine
+		networks  metal.NetworkMap
+		ips       metal.IPsMap
+		firewalls map[string]*metal.Machine
+		want      *apiv2.BGPFilter
+		wantErr   error
 	}{
 		{
 			name:     "no allocation",
@@ -286,96 +188,85 @@ func Test_makeBGPFilterMachine(t *testing.T) {
 			wantErr:  nil,
 		},
 		{
-			name: "no private network",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					MachineNetworks: []*metal.MachineNetwork{
-						{
-							Private:   true,
-							NetworkID: "private-1",
-						},
-					},
-				},
-			},
-			networks: metal.NetworkMap{
-				"private": &metal.Network{},
-			},
-			ips:     metal.IPsMap{},
-			want:    nil,
-			wantErr: fmt.Errorf("no private network found for id:private-1"),
-		},
-		{
-			name: "no parent network for private network",
-			m: &metal.Machine{
-				Allocation: &metal.MachineAllocation{
-					MachineNetworks: []*metal.MachineNetwork{
-						{
-							Private:   true,
-							NetworkID: "private-1",
-						},
-					},
-				},
-			},
-			networks: metal.NetworkMap{
-				"private-1": &metal.Network{
-					ParentNetworkID: "private",
-				},
-			},
-			ips:     metal.IPsMap{},
-			want:    nil,
-			wantErr: fmt.Errorf("parent network private not found for id:private-1"),
-		},
-		{
 			name: "add cidrs, skip firewall ips",
 			m: &metal.Machine{
 				Allocation: &metal.MachineAllocation{
 					MachineNetworks: []*metal.MachineNetwork{
 						{
-							Private:   true,
-							Prefixes:  []string{"1.1.1.1/32", "1.1.2.0/24"},
-							NetworkID: "private-1",
+							NetworkID:   "private-1",
+							NetworkType: metal.NetworkTypeChild,
 						},
 						{
-							Underlay: true,
-							Prefixes: []string{"3.3.3.0/30"},
+							NetworkID:   "external",
+							NetworkType: metal.NetworkTypeExternal,
 						},
 					},
 					Project: "project-a",
 				},
 			},
-			projectMachines: []*metal.Machine{
-				{
-					Allocation: &metal.MachineAllocation{
-						Role: metal.RoleFirewall,
-						MachineNetworks: []*metal.MachineNetwork{
-							{
-								IPs: []string{"4.4.4.4"},
-							},
-						},
+			firewalls: map[string]*metal.Machine{
+				"fw1": {
+					Base: metal.Base{
+						ID: "fw1",
 					},
 				},
 			},
 			networks: metal.NetworkMap{
 				"private-1": &metal.Network{
 					ParentNetworkID: "private",
+					NetworkType:     metal.NetworkTypeChild,
+					Prefixes: metal.Prefixes{
+						{
+							IP:     "1.1.2.0",
+							Length: "24",
+						},
+					},
 				},
 				"private": &metal.Network{
 					AdditionalAnnouncableCIDRs: []string{"2.2.2.0/30"},
+					NetworkType:                metal.NetworkTypeSuper,
+				},
+				"external": &metal.Network{
+					NetworkType: metal.NetworkTypeExternal,
+					Prefixes: metal.Prefixes{
+						{
+							IP:     "1.1.1.0",
+							Length: "24",
+						},
+						{
+							IP:     "3.3.3.0",
+							Length: "24",
+						},
+					},
+				},
+				"private-2": &metal.Network{
+					NetworkType: metal.NetworkTypeChildShared,
+					Prefixes: metal.Prefixes{
+						{
+							IP:     "4.4.4.0",
+							Length: "24",
+						},
+					},
 				},
 			},
 			ips: metal.IPsMap{
 				"project-a": metal.IPs{
 					{
-						IPAddress: "1.1.2.1",
+						IPAddress: "1.1.1.1",
+						NetworkID: "external",
 					},
 					{
-						IPAddress: "2.2.2.2",
+						IPAddress: "1.1.2.1",
+						NetworkID: "private-1",
 					},
 					{
 						IPAddress: "3.3.3.3",
+						Tags:      []string{metal.IpTag(tag.MachineID, "fw1")},
+						NetworkID: "external",
 					},
 					{
 						IPAddress: "4.4.4.4",
+						NetworkID: "private-2",
 					},
 				},
 				"project-b": metal.IPs{
@@ -393,7 +284,7 @@ func Test_makeBGPFilterMachine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := makeBGPFilterMachine(tt.m, tt.projectMachines, tt.networks, tt.ips)
+			got, err := makeBGPFilterMachine(tt.m, tt.firewalls, tt.networks, tt.ips)
 			if diff := cmp.Diff(tt.wantErr, err, errorutil.ErrorStringComparer()); diff != "" {
 				t.Errorf("makeBGPFilterMachine() error diff = %s", diff)
 				return
