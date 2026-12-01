@@ -334,10 +334,10 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 	var (
 		partitionIDs, sizeIDs, imageIDs, fslIDs, networkIDs, machineIDs []string
 
-		partitions map[string]*metal.Partition
-		sizes      map[string]*metal.Size
-		images     map[string]*metal.Image
-		fsls       map[string]*metal.FilesystemLayout
+		partitions = map[string]*apiv2.Partition{}
+		sizes      = map[string]*apiv2.Size{}
+		images     = map[string]*apiv2.Image{}
+		fsls       = map[string]*apiv2.FilesystemLayout{}
 		networks   map[string]*metal.Network
 		events     map[string]*metal.ProvisioningEventContainer
 	)
@@ -365,25 +365,80 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() (err error) {
-		partitions, err = getManyByIDs(gctx, r.s.ds.Partition(), partitionIDs)
+		ps, err := getManyByIDs(gctx, r.s.ds.Partition(), partitionIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, p := range ps {
+			converted, err := r.s.Partition().AdditionalMethods().convertToProto(ctx, p)
+			if err != nil {
+				return err
+			}
+
+			partitions[id] = converted
+		}
+
+		return nil
+	})
+
+	g.Go(func() (err error) {
+		ss, err := getManyByIDs(gctx, r.s.ds.Size(), sizeIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, size := range ss {
+			converted, err := r.s.Size().AdditionalMethods().convertToProto(ctx, size)
+			if err != nil {
+				return err
+			}
+
+			sizes[id] = converted
+		}
+
+		return err
+	})
+
+	g.Go(func() (err error) {
+		imgs, err := getManyByIDs(gctx, r.s.ds.Image(), imageIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, image := range imgs {
+			converted, err := r.s.Image().AdditionalMethods().convertToProto(ctx, image)
+			if err != nil {
+				return err
+			}
+
+			images[id] = converted
+		}
+
 		return err
 	})
 	g.Go(func() (err error) {
-		sizes, err = getManyByIDs(gctx, r.s.ds.Size(), sizeIDs)
+		layouts, err := getManyByIDs(gctx, r.s.ds.FilesystemLayout(), fslIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, fsl := range layouts {
+			converted, err := r.s.FilesystemLayout().AdditionalMethods().convertToProto(ctx, fsl)
+			if err != nil {
+				return err
+			}
+			fsls[id] = converted
+		}
+
 		return err
 	})
-	g.Go(func() (err error) {
-		images, err = getManyByIDs(gctx, r.s.ds.Image(), imageIDs)
-		return err
-	})
-	g.Go(func() (err error) {
-		fsls, err = getManyByIDs(gctx, r.s.ds.FilesystemLayout(), fslIDs)
-		return err
-	})
+
 	g.Go(func() (err error) {
 		networks, err = getManyByIDs(gctx, r.s.ds.Network(), networkIDs)
 		return err
 	})
+
 	g.Go(func() (err error) {
 		events, err = getManyByIDs(gctx, r.s.ds.Event(), machineIDs)
 		return err
@@ -393,52 +448,13 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 		return nil, err
 	}
 
-	var (
-		convertedPartitions = map[string]*apiv2.Partition{}
-		convertedSizes      = map[string]*apiv2.Size{}
-		convertedImages     = map[string]*apiv2.Image{}
-		convertedFsls       = map[string]*apiv2.FilesystemLayout{}
-	)
-
-	for id, p := range partitions {
-		converted, err := r.s.Partition().AdditionalMethods().convertToProto(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		convertedPartitions[id] = converted
-	}
-
-	for id, size := range sizes {
-		converted, err := r.s.Size().AdditionalMethods().convertToProto(ctx, size)
-		if err != nil {
-			return nil, err
-		}
-		convertedSizes[id] = converted
-	}
-
-	for id, image := range images {
-		converted, err := r.s.Image().AdditionalMethods().convertToProto(ctx, image)
-		if err != nil {
-			return nil, err
-		}
-		convertedImages[id] = converted
-	}
-
-	for id, fsl := range fsls {
-		converted, err := r.s.FilesystemLayout().AdditionalMethods().convertToProto(ctx, fsl)
-		if err != nil {
-			return nil, err
-		}
-		convertedFsls[id] = converted
-	}
-
 	return &machineLookup{
 		networks:   networks,
 		events:     events,
-		partitions: convertedPartitions,
-		sizes:      convertedSizes,
-		images:     convertedImages,
-		fsls:       convertedFsls,
+		partitions: partitions,
+		sizes:      sizes,
+		images:     images,
+		fsls:       fsls,
 	}, nil
 }
 
