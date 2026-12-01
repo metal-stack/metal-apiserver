@@ -69,8 +69,7 @@ func (r *machineRepository) releaseAsnTask(ctx context.Context, payload *task.Ma
 	var asn uint32
 
 	for _, nw := range m.Allocation.MachineNetworks {
-		switch nw.NetworkType {
-		case metal.NetworkTypeChild, metal.NetworkTypeChildShared:
+		if nw.Private || metal.IsChildNetwork(nw.NetworkType) {
 			if asn >= ASNBase {
 				asn = nw.ASN
 			}

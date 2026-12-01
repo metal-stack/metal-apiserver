@@ -1294,8 +1294,13 @@ func makeBGPFilterMachine(m *metal.Machine, firewalls map[string]*metal.Machine,
 	// - IPs from external networks if the IPs belong to the machine's project; except firewalls IPs
 	var cidrs []string
 
-	if idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
-		return metal.IsChildNetwork(n.NetworkType)
+	if idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(allocationNetwork *metal.MachineNetwork) bool {
+		nw, ok := networks[allocationNetwork.NetworkID]
+		if !ok {
+			return false
+		}
+
+		return metal.IsChildNetwork(nw.NetworkType)
 	}); idx >= 0 {
 		net, ok := networks[m.Allocation.MachineNetworks[idx].NetworkID]
 		if ok {

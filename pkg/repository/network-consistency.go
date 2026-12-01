@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"net/netip"
 	"slices"
 	"strings"
 
@@ -246,16 +245,6 @@ func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[networ
 		}
 
 		for _, ip := range ips.Ip {
-			reserved, err := isReservedIPAMIP(prefix.cidr, ip)
-			if err != nil {
-				return nil, err
-			}
-			if reserved {
-				// go-ipam always reserves the first ip of a prefix and the broadcast
-				// address of an IPv4 prefix. These cannot be allocated in metal.
-				continue
-			}
-
 			result[ipConsistencyKey{
 				namespace: key.namespace,
 				cidr:      prefix.cidr,
@@ -269,34 +258,6 @@ func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[networ
 	}
 
 	return result, nil
-}
-
-func isReservedIPAMIP(cidr, address string) (bool, error) {
-	prefix, err := netip.ParsePrefix(cidr)
-	if err != nil {
-		return false, err
-	}
-	ip, err := netip.ParseAddr(address)
-	if err != nil {
-		return false, err
-	}
-
-	prefix = prefix.Masked()
-	if ip == prefix.Addr() {
-		return true, nil
-	}
-
-	if ip.Is4() {
-		broadcast := prefix.Addr().As4()
-		for i := uint8(0); i < 32-uint8(prefix.Bits()); i++ {
-			broadcast[3-i/8] |= 1 << (i % 8)
-		}
-		if ip == netip.AddrFrom4(broadcast) {
-			return true, nil
-		}
-	}
-
-	return false, nil
 }
 
 // normalizeNetworkNamespace maps the ipam root namespace and an empty namespace to the
