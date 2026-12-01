@@ -3,7 +3,7 @@ package metal
 type DNSServers []DNSServer
 
 type DNSServer struct {
-	IP string `rethinkdb:"ip" description:"ip address of this dns server"`
+	IP string `rethinkdb:"ip" json:"ip" description:"ip address of this dns server"`
 }
 
 type NTPServers []NTPServer

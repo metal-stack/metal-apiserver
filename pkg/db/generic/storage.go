@@ -100,20 +100,26 @@ func (s *storage[E]) Find(ctx context.Context, queries ...EntityQuery) (E, error
 		return zero, errorutil.NotFound("no %v found", s.tableName)
 	}
 
-	e := new(E)
-
-	hasResult := res.Next(e)
-	if !hasResult {
-		return zero, errorutil.NotFound("cannot find %v", s.tableName)
+	var found []E
+	for len(found) < 2 {
+		es, ok, err := nextEntities[E](res)
+		if err != nil {
+			return zero, fmt.Errorf("cannot decode %v: %w", s.tableName, err)
+		}
+		if !ok {
+			break
+		}
+		found = append(found, es...)
 	}
 
-	next := map[string]any{}
-	hasResult = res.Next(&next)
-	if hasResult {
+	switch len(found) {
+	case 0:
+		return zero, errorutil.NotFound("cannot find %v", s.tableName)
+	case 1:
+		return found[0], nil
+	default:
 		return zero, fmt.Errorf("more than one %v exists", s.tableName)
 	}
-
-	return *e, nil
 }
 
 // List returns all entities present in the database, optionally filtered by the given set of queries.
@@ -138,14 +144,19 @@ func (s *storage[E]) List(ctx context.Context, queries ...EntityQuery) ([]E, err
 		}
 	}()
 
-	result := new([]E)
-
-	err = res.All(result)
-	if err != nil {
-		return nil, fmt.Errorf("cannot fetch all entities: %w", err)
+	var result []E
+	for {
+		es, ok, err := nextEntities[E](res)
+		if err != nil {
+			return nil, fmt.Errorf("cannot fetch all entities: %w", err)
+		}
+		if !ok {
+			break
+		}
+		result = append(result, es...)
 	}
 
-	return *result, nil
+	return result, nil
 }
 
 // Get returns the entity of the given ID  from the database.
@@ -165,13 +176,15 @@ func (s *storage[E]) Get(ctx context.Context, id string) (E, error) {
 		return zero, errorutil.NotFound("no %v with id %q found", s.tableName, id)
 	}
 
-	e := new(E)
-	err = res.One(e)
+	es, ok, err := nextEntities[E](res)
 	if err != nil {
-		return zero, fmt.Errorf("more than one %v with same id exists: %w", s.tableName, err)
+		return zero, fmt.Errorf("cannot decode %v with id %q: %w", s.tableName, id, err)
+	}
+	if !ok || len(es) != 1 {
+		return zero, errorutil.NotFound("no %v with id %q found", s.tableName, id)
 	}
 
-	return *e, nil
+	return es[0], nil
 }
 
 // Update updates the entity to the contents of the new entity.
