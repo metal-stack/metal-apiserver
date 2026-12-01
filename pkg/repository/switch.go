@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/avast/retry-go/v4"
 	"github.com/google/go-cmp/cmp"
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
@@ -281,6 +282,12 @@ func (r *switchRepository) SearchSwitchesConnectedToMachine(ctx context.Context,
 	return switches, nil
 }
 
+// SetVrfAtSwitches puts the switch ports of all switches the machine is connected to into the given vrf.
+//
+// Every switch is updated individually with optimistic locking. Switch documents are written frequently
+// (e.g. by heartbeats whenever port or bgp states change), therefore conflicts are retried right away
+// by re-reading the switch and re-applying the vrf. Otherwise a single conflict leaves the ports of only one
+// switch in the vrf until the calling task is retried by the task queue, which happens much later.
 func (r *switchRepository) SetVrfAtSwitches(ctx context.Context, m *metal.Machine, vrf string) ([]*metal.Switch, error) {
 	var switches []*metal.Switch
 
@@ -289,18 +296,56 @@ func (r *switchRepository) SetVrfAtSwitches(ctx context.Context, m *metal.Machin
 		return nil, err
 	}
 
-	for _, sw := range connectedSwitches {
-		if err := sw.SetVrfOfMachine(m, vrf); err != nil {
-			return nil, errorutil.FailedPrecondition("unable to set vrf %q at switch %s: %w", vrf, sw.ID, err)
-		}
-		err := r.s.ds.Switch().Update(ctx, sw)
+	for _, connected := range connectedSwitches {
+		var (
+			sw      = connected
+			attempt = 0
+		)
+
+		err := retry.Do(
+			func() error {
+				attempt++
+				if attempt > 1 {
+					// the switch was modified concurrently, re-read it right before applying the vrf again
+					fresh, err := r.s.ds.Switch().Get(ctx, connected.ID)
+					if err != nil {
+						return retry.Unrecoverable(err)
+					}
+					sw = fresh
+				}
+
+				if err := sw.SetVrfOfMachine(m, vrf); err != nil {
+					return retry.Unrecoverable(errorutil.FailedPrecondition("unable to set vrf %q at switch %s: %w", vrf, sw.ID, err))
+				}
+
+				err := r.s.ds.Switch().Update(ctx, sw)
+				if err != nil && !isOptimisticLockError(err) {
+					return retry.Unrecoverable(err)
+				}
+
+				return err
+			},
+			retry.Context(ctx),
+			retry.Attempts(10),
+			retry.DelayType(retry.CombineDelay(retry.BackOffDelay, retry.RandomDelay)),
+			retry.Delay(10*time.Millisecond),
+			retry.MaxJitter(50*time.Millisecond),
+			retry.MaxDelay(500*time.Millisecond),
+			retry.LastErrorOnly(true),
+		)
 		if err != nil {
 			return nil, err
 		}
+
 		switches = append(switches, sw)
 	}
 
 	return switches, nil
+}
+
+// isOptimisticLockError returns true if an update failed because the entity was modified concurrently.
+func isOptimisticLockError(err error) bool {
+	return errorutil.IsAborted(err) || errorutil.IsConflict(err)
 }
 
 func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *apiv2.Machine) error {

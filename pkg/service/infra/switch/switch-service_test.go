@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -908,6 +909,66 @@ func Test_switchRepository_UpdateNicStatesDetectsConcurrentChanges(t *testing.T)
 	got, err := ds.Switch().Get(ctx, sc.P01Rack01Switch2)
 	require.NoError(t, err)
 	require.Equal(t, "Vrf100", got.Nics[0].Vrf)
+}
+
+func Test_switchRepository_SetVrfAtSwitchesRetriesConflicts(t *testing.T) {
+	ctx := t.Context()
+
+	dc := test.NewDatacenter(t)
+	defer dc.Close()
+
+	dc.Create(&sc.SwitchesWithMachinesDatacenter)
+	defer dc.Cleanup()
+
+	var (
+		ds   = dc.GetTestStore().GetDatastore()
+		repo = dc.GetTestStore().Store
+		m    = &metal.Machine{Base: metal.Base{ID: sc.Machine1}, RackID: sc.P01Rack01}
+	)
+
+	// simulate heartbeats which concurrently modify the switches the machine is connected to
+	var (
+		stop = make(chan struct{})
+		done = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			for _, id := range []string{sc.P01Rack01Switch1, sc.P01Rack01Switch2} {
+				sw, err := ds.Switch().Get(ctx, id)
+				if err != nil {
+					continue
+				}
+				sw.Description = time.Now().String()
+				_ = ds.Switch().Update(ctx, sw)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}()
+
+	for i := range 10 {
+		vrf := fmt.Sprintf("vrf%d", i)
+		_, err := repo.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, m, vrf)
+		require.NoError(t, err)
+
+		for _, id := range []string{sc.P01Rack01Switch1, sc.P01Rack01Switch2} {
+			sw, err := ds.Switch().Get(ctx, id)
+			require.NoError(t, err)
+			for _, con := range sw.MachineConnections[sc.Machine1] {
+				nic, found := lo.Find(sw.Nics, func(n metal.Nic) bool { return n.Name == con.Nic.Name })
+				require.True(t, found)
+				require.Equal(t, vrf, nic.Vrf, "vrf of port %s at switch %s", nic.Name, id)
+			}
+		}
+	}
+
+	close(stop)
+	<-done
 }
 
 // added this test here because using testStore inside the repository package creates an import cycle
