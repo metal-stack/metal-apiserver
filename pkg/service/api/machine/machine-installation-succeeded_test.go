@@ -47,4 +47,5 @@ func Test_MachineInstallationSucceededHandleFn_FreedMachine(t *testing.T) {
 		err = store.MachineInstallationSucceededHandleFn(ctx, asynq.NewTask(string(task.TypeMachineInstallationSucceeded), payload))
 	})
 	require.ErrorIs(t, err, asynq.SkipRetry)
+	require.ErrorContains(t, err, "because allocation changed")
 }
