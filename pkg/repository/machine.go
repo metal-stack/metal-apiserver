@@ -397,7 +397,6 @@ func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*met
 		return nil, err
 	}
 
-	// every referenced entity is only converted once and shared between the machines of this batch
 
 	for id, p := range partitions {
 		converted, err := r.s.Partition().AdditionalMethods().convertToProto(ctx, p)
