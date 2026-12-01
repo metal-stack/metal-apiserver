@@ -77,12 +77,6 @@ func BenchmarkSwitchList(b *testing.B) {
 
 		ips = append(ips, ip)
 	}
-	// these ips only exist in the datastore and not in ipam, so they must be removed before the datacenter cleanup releases ips in ipam
-	defer func() {
-		for _, ip := range ips {
-			require.NoError(b, ds.IP().Delete(ctx, ip))
-		}
-	}()
 
 	templates, err := ds.Switch().List(ctx)
 	require.NoError(b, err)

@@ -530,6 +530,12 @@ func DeleteIPs(t testing.TB, testStore *testStore) {
 			Ip:         ip.IPAddress,
 			Namespace:  ip.Namespace,
 		})
+
+		// some tests only create ips directly in the database, it is fine when they do not exist in the ipam
+		if errorutil.IsNotFound(err) {
+			continue
+		}
+
 		require.NoError(t, err)
 	}
 
