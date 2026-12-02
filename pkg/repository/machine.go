@@ -2039,7 +2039,7 @@ func (r *Store) MachineInstallationSucceededHandleFn(ctx context.Context, t *asy
 	if err != nil {
 		return err
 	}
-	if m.Allocation.UUID != payload.AllocationUUID {
+	if m.Allocation == nil || m.Allocation.UUID != payload.AllocationUUID {
 		return fmt.Errorf("%w machine %q because allocation changed", asynq.SkipRetry, payload.UUID)
 	}
 
