@@ -143,7 +143,6 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		metalIPsByKey[key] = ip
 	}
 
-	ipRepository := &ipRepository{s: r.s}
 	for _, ip := range metalIPs {
 		address, err := ip.GetIPAddress()
 		if err != nil {
@@ -158,7 +157,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 			continue
 		}
 
-		ipProto, err := ipRepository.convertToProto(ctx, ip)
+		ipProto, err := r.s.UnscopedIP().AdditionalMethods().convertToProto(ctx, ip)
 		if err != nil {
 			return nil, err
 		}
