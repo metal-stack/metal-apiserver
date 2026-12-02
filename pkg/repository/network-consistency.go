@@ -65,7 +65,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 	)
 
 	for _, mn := range metalNetworks {
-		ns := normalizeNetworkNamespace(mn.Namespace)
+		ns := pointer.SafeDeref(mn.Namespace)
 		for _, prefix := range mn.Prefixes {
 			key := networkConsistencyKey{namespace: ns, cidr: prefix.String()}
 			if _, exists := metalNetworksByPrefix[key]; !exists {
@@ -82,7 +82,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 	response := &adminv2.NetworkServiceIssuesResponse{}
 
 	for _, mn := range metalNetworks {
-		ns := normalizeNetworkNamespace(mn.Namespace)
+		ns := pointer.SafeDeref(mn.Namespace)
 		missingInIPAM := false
 		for _, prefix := range mn.Prefixes {
 			key := networkConsistencyKey{namespace: ns, cidr: prefix.String()}
@@ -115,7 +115,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		response.NetworksMissingInMetal = append(response.NetworksMissingInMetal, &apiv2.Network{
 			Id:        prefix.cidr,
 			Prefixes:  []string{prefix.cidr},
-			Namespace: normalizedNamespacePointer(prefix.namespace),
+			Namespace: prefix.namespace,
 			Meta:      &apiv2.Meta{},
 		})
 	}
@@ -137,7 +137,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 			return nil, err
 		}
 		key := ipConsistencyKey{
-			namespace: normalizeNetworkNamespace(ip.Namespace),
+			namespace: pointer.SafeDeref(ip.Namespace),
 			cidr:      ip.ParentPrefixCidr,
 			ip:        address,
 		}
@@ -151,7 +151,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 			return nil, err
 		}
 		key := ipConsistencyKey{
-			namespace: normalizeNetworkNamespace(ip.Namespace),
+			namespace: pointer.SafeDeref(ip.Namespace),
 			cidr:      ip.ParentPrefixCidr,
 			ip:        address,
 		}
@@ -180,7 +180,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		response.IpsMissingInMetal = append(response.IpsMissingInMetal, &apiv2.IP{
 			Ip:        ip.ip,
 			Network:   networkID,
-			Namespace: normalizedNamespacePointer(ip.namespace),
+			Namespace: ip.namespace,
 			Meta:      &apiv2.Meta{},
 		})
 	}
@@ -209,7 +209,7 @@ func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[networkCo
 		return nil, err
 	}
 	for _, namespace := range namespaces.Namespace {
-		if normalizeNetworkNamespace(&namespace) == "" {
+		if namespace == ipamRootNamespace {
 			// root namespace is already listed above.
 			continue
 		}
@@ -258,26 +258,6 @@ func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[networ
 	}
 
 	return result, nil
-}
-
-// normalizeNetworkNamespace maps the ipam root namespace and an empty namespace to the
-// same value, because a network without a namespace is stored in the ipam root namespace.
-func normalizeNetworkNamespace(namespace *string) string {
-	ns := pointer.SafeDeref(namespace)
-	if ns == ipamRootNamespace {
-		return ""
-	}
-	return ns
-}
-
-// normalizedNamespacePointer returns nil for the root namespace so that it matches the
-// representation of non-namespaced networks in the metal database.
-func normalizedNamespacePointer(namespace *string) *string {
-	ns := normalizeNetworkNamespace(namespace)
-	if ns == "" {
-		return nil
-	}
-	return &ns
 }
 
 func sortNetworksConsistentResponse(response *adminv2.NetworkServiceIssuesResponse) {
