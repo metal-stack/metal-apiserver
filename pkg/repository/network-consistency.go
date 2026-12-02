@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -30,7 +31,6 @@ type (
 
 	ipConsistencyKey struct {
 		namespace string
-		cidr      string
 		ip        string
 	}
 
@@ -137,7 +137,6 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		}
 		key := ipConsistencyKey{
 			namespace: pointer.SafeDeref(ip.Namespace),
-			cidr:      ip.ParentPrefixCidr,
 			ip:        address,
 		}
 		metalIPsByKey[key] = ip
@@ -150,7 +149,6 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		}
 		key := ipConsistencyKey{
 			namespace: pointer.SafeDeref(ip.Namespace),
-			cidr:      ip.ParentPrefixCidr,
 			ip:        address,
 		}
 		if _, exists := ipamIPs[key]; exists {
@@ -170,7 +168,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		}
 
 		networkID := ""
-		networkKey := networkConsistencyKey{namespace: key.namespace, cidr: key.cidr}
+		networkKey := networkConsistencyKey{namespace: key.namespace, cidr: ip.cidr}
 		if nw, exists := metalNetworksByPrefix[networkKey]; exists {
 			networkID = nw.ID
 		}
@@ -244,7 +242,6 @@ func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[networ
 		for _, ip := range ips.Ip {
 			result[ipConsistencyKey{
 				namespace: key.namespace,
-				cidr:      prefix.cidr,
 				ip:        ip,
 			}] = ipamIP{
 				ip:        ip,
@@ -274,7 +271,9 @@ func sortNetworksConsistentResponse(response *adminv2.NetworkServiceIssuesRespon
 		if c := strings.Compare(a.Network, b.Network); c != 0 {
 			return c
 		}
-		return strings.Compare(a.Ip, b.Ip)
+		aIP, _ := netip.ParseAddr(a.Ip)
+		bIP, _ := netip.ParseAddr(b.Ip)
+		return aIP.Compare(bIP)
 	})
 	slices.SortFunc(response.IpsMissingInMetal, func(a, b *apiv2.IP) int {
 		if c := strings.Compare(pointer.SafeDeref(a.Namespace), pointer.SafeDeref(b.Namespace)); c != 0 {
@@ -283,6 +282,8 @@ func sortNetworksConsistentResponse(response *adminv2.NetworkServiceIssuesRespon
 		if c := strings.Compare(a.Network, b.Network); c != 0 {
 			return c
 		}
-		return strings.Compare(a.Ip, b.Ip)
+		aIP, _ := netip.ParseAddr(a.Ip)
+		bIP, _ := netip.ParseAddr(b.Ip)
+		return aIP.Compare(bIP)
 	})
 }
