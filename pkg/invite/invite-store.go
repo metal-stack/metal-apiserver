@@ -185,8 +185,8 @@ func list[E any](ctx context.Context, c *redis.Client, match string) ([]E, error
 		iter = c.Scan(ctx, 0, match, 0).Iterator()
 	)
 
-	for iter.Next(ctx) {
-		encoded, err := c.Get(ctx, iter.Val()).Result()
+	for key := range iter.Vals(ctx) {
+		encoded, err := c.Get(ctx, key).Result()
 		if err != nil {
 			return nil, err
 		}
