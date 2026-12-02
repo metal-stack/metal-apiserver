@@ -119,7 +119,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		})
 	}
 
-	metalIPs, err := r.s.ds.IP().List(ctx)
+	metalIPs, err := r.s.UnscopedIP().List(ctx, &apiv2.IPQuery{})
 	if err != nil {
 		return nil, err
 	}
@@ -129,37 +129,24 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		return nil, err
 	}
 
-	metalIPsByKey := make(map[ipConsistencyKey]*metal.IP, len(metalIPs))
+	metalIPsByKey := make(map[ipConsistencyKey]*apiv2.IP, len(metalIPs))
 	for _, ip := range metalIPs {
-		address, err := ip.GetIPAddress()
-		if err != nil {
-			return nil, err
-		}
 		key := ipConsistencyKey{
 			namespace: pointer.SafeDeref(ip.Namespace),
-			ip:        address,
+			ip:        ip.Ip,
 		}
 		metalIPsByKey[key] = ip
 	}
 
 	for _, ip := range metalIPs {
-		address, err := ip.GetIPAddress()
-		if err != nil {
-			return nil, err
-		}
 		key := ipConsistencyKey{
 			namespace: pointer.SafeDeref(ip.Namespace),
-			ip:        address,
+			ip:        ip.Ip,
 		}
 		if _, exists := ipamIPs[key]; exists {
 			continue
 		}
-
-		ipProto, err := r.s.UnscopedIP().AdditionalMethods().convertToProto(ctx, ip)
-		if err != nil {
-			return nil, err
-		}
-		response.IpsMissingInIpam = append(response.IpsMissingInIpam, ipProto)
+		response.IpsMissingInIpam = append(response.IpsMissingInIpam, ip)
 	}
 
 	for key, ip := range ipamIPs {
