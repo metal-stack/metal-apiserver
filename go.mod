@@ -26,7 +26,7 @@ require (
 	github.com/looplab/fsm v1.0.4
 	github.com/markbates/goth v1.82.0
 	github.com/metal-stack/api v0.11.0
-	github.com/metal-stack/go-ipam v1.16.1-0.20261202114335-e82aca66c592
+	github.com/metal-stack/go-ipam v1.17.0
 	github.com/metal-stack/metal-lib v0.26.4
 	github.com/metal-stack/tenant-api v0.3.0
 	github.com/metal-stack/tenant-apiserver v0.4.0
