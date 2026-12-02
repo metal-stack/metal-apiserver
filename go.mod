@@ -51,6 +51,7 @@ require (
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/rethinkdb/rethinkdb-go.v6 v6.2.2
+	sigs.k8s.io/randfill v1.0.0
 	tailscale.com v1.104.7
 )
 

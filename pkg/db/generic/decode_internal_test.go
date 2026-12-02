@@ -50,6 +50,11 @@ func Test_decodeEntities(t *testing.T) {
 			}},
 		},
 		{
+			name: "underscores are not ignored in names",
+			raw:  `{"id": "m1", "crashloop": true, "lastevent_time": {"$reql_type$": "TIME", "epoch_time": 1700000000.123, "timezone": ""}}`,
+			want: []*metal.ProvisioningEventContainer{{ID: "m1"}},
+		},
+		{
 			name: "array atom",
 			raw:  `[{"id": "m1"}, {"id": "m2"}]`,
 			want: []*metal.ProvisioningEventContainer{{ID: "m1"}, {ID: "m2"}},
