@@ -9,7 +9,6 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 )
 
@@ -47,7 +46,7 @@ type (
 // of both systems.
 func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.NetworkServiceIssuesResponse, error) {
 	r.s.log.Info("running network consistency check")
-	metalNetworks, err := r.s.ds.Network().List(ctx, queries.NetworkFilter(&apiv2.NetworkQuery{}))
+	metalNetworks, err := r.s.ds.Network().List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +119,7 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		})
 	}
 
-	metalIPs, err := r.s.ds.IP().List(ctx, queries.IpFilter(&apiv2.IPQuery{}))
+	metalIPs, err := r.s.ds.IP().List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +213,6 @@ func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[networkCo
 			continue
 		}
 
-		namespace := namespace
 		prefixes, err := r.s.ipam.ListPrefixes(ctx, &ipamv1.ListPrefixesRequest{
 			Namespace: &namespace,
 		})
