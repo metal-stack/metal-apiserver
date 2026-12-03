@@ -109,7 +109,6 @@ func (r *networkRepository) processNetworks(ctx context.Context, response *admin
 	}
 
 	for key, prefix := range metalPrefixes {
-		r.s.log.Info("metalprefix", "key", key, "value", prefix)
 		if _, exists := ipamPrefixes[key]; exists {
 			continue
 		}
@@ -122,7 +121,6 @@ func (r *networkRepository) processNetworks(ctx context.Context, response *admin
 	}
 
 	for key, prefix := range ipamPrefixes {
-		r.s.log.Info("ipamprefix", "key", key, "value", prefix)
 		if _, exists := metalPrefixes[key]; exists {
 			continue
 		}
@@ -131,7 +129,6 @@ func (r *networkRepository) processNetworks(ctx context.Context, response *admin
 			Id:        prefix.cidr,
 			Prefixes:  []string{prefix.cidr},
 			Namespace: prefix.namespace,
-			Meta:      &apiv2.Meta{},
 		})
 	}
 	return metalPrefixes, ipamPrefixes, nil
@@ -146,11 +143,9 @@ func (r *networkRepository) listMetalPrefixes(ctx context.Context) (map[string]m
 	}
 	for _, nw := range networks {
 		for _, cidr := range nw.Prefixes {
-			ns := pointer.SafeDeref(nw.Namespace)
-			key := ns + cidr
-			value := metalPrefix{uuid: nw.Id, cidr: cidr, namespace: &ns}
+			key := pointer.SafeDeref(nw.Namespace) + cidr
+			value := metalPrefix{uuid: nw.Id, cidr: cidr, namespace: nw.Namespace}
 			result[key] = value
-			r.s.log.Info("list metal prefixes", "key", key, "value", value)
 		}
 	}
 	return result, nil
