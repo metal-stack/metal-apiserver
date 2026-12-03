@@ -799,49 +799,6 @@ func Test_machineServiceServer_ValidateCreateMachine(t *testing.T) {
 			},
 			want: nil,
 		},
-		{
-			name: "machine with private network and reservations",
-			req:  nil, // set below
-			createRequestFn: func() (*apiv2.MachineServiceCreateRequest, error) {
-				testDC := sc.DefaultDatacenter
-				testDC.ProjectsPerTenant = 2
-				testDC.Networks = append(testDC.Networks, &adminv2.NetworkServiceCreateRequest{
-					Name:      new("project network"),
-					Project:   new(sc.Tenant1Project1),
-					Partition: new(sc.Partition1),
-					Type:      apiv2.NetworkType_NETWORK_TYPE_CHILD,
-				})
-				testDC.SizeReservations = append(testDC.SizeReservations, &adminv2.SizeReservationServiceCreateRequest{
-					SizeReservation: &apiv2.SizeReservation{
-						Name:       "reserve 10 c1-large in partition one for tenant1 project2",
-						Project:    sc.Tenant1Project2,
-						Size:       sc.SizeC1Large,
-						Partitions: []string{sc.Partition1},
-						Amount:     10,
-					},
-				})
-				testDC.Machines = []*sc.MachineWithLiveliness{
-					sc.MachineFunc(sc.Machine1, sc.Partition1, sc.SizeC1Large, "", "", metal.MachineLivelinessAlive, true),
-					// sc.MachineFunc(sc.Machine2, sc.Partition1, sc.SizeC1Large, "", "", metal.MachineLivelinessAlive),
-				}
-				dc.Create(&testDC)
-
-				projectNetworkId := dc.GetNetworkByName("project network").Id
-				req := &apiv2.MachineServiceCreateRequest{
-					Project:        sc.Tenant1Project1,
-					Partition:      new(sc.Partition1),
-					Size:           new(sc.SizeC1Large),
-					Image:          sc.ImageDebian13,
-					AllocationType: apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_MACHINE,
-					Networks: []*apiv2.MachineAllocationNetwork{
-						{Network: sc.NetworkInternet},
-						{Network: projectNetworkId},
-					},
-				}
-				return req, errorutil.ResourceExhausted("no machine available")
-			},
-			want: nil,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

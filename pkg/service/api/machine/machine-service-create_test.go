@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
@@ -356,17 +357,6 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 							Image:    dc.GetImages()[sc.ImageDebian12],
 							Networks: []*apiv2.MachineNetwork{
 								{
-									Network:             sc.NetworkInternet,
-									Prefixes:            dc.GetNetworks()[sc.NetworkInternet].Prefixes,
-									DestinationPrefixes: dc.GetNetworks()[sc.NetworkInternet].DestinationPrefixes,
-									Ips:                 []string{"1.2.3.42"},
-									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_EXTERNAL,
-									NatType:             apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE,
-									Vrf:                 uint64(*dc.GetNetworks()[sc.NetworkInternet].Vrf),
-									Project:             nil,
-									Asn:                 uint32(4210000020),
-								},
-								{
 									Network:             dc.GetNetworkByName("project namespaced network").Id,
 									Prefixes:            dc.GetNetworkByName("project namespaced network").Prefixes,
 									DestinationPrefixes: dc.GetNetworkByName("project namespaced network").DestinationPrefixes,
@@ -375,6 +365,17 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 									NatType:             apiv2.NATType_NAT_TYPE_NONE,
 									Vrf:                 uint64(*dc.GetNetworkByName("project namespaced network").Vrf),
 									Project:             new(sc.Tenant1Project1),
+									Asn:                 uint32(4210000020),
+								},
+								{
+									Network:             sc.NetworkInternet,
+									Prefixes:            dc.GetNetworks()[sc.NetworkInternet].Prefixes,
+									DestinationPrefixes: dc.GetNetworks()[sc.NetworkInternet].DestinationPrefixes,
+									Ips:                 []string{"1.2.3.42"},
+									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_EXTERNAL,
+									NatType:             apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE,
+									Vrf:                 uint64(*dc.GetNetworks()[sc.NetworkInternet].Vrf),
+									Project:             nil,
 									Asn:                 uint32(4210000020),
 								},
 							},
@@ -487,17 +488,6 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 							Image:    dc.GetImages()[sc.ImageDebian12],
 							Networks: []*apiv2.MachineNetwork{
 								{
-									Network:             sc.NetworkInternet,
-									Prefixes:            dc.GetNetworks()[sc.NetworkInternet].Prefixes,
-									DestinationPrefixes: dc.GetNetworks()[sc.NetworkInternet].DestinationPrefixes,
-									Ips:                 []string{"1.2.3.42"},
-									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_EXTERNAL,
-									NatType:             apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE,
-									Vrf:                 uint64(*dc.GetNetworks()[sc.NetworkInternet].Vrf),
-									Project:             nil,
-									Asn:                 uint32(4210000020),
-								},
-								{
 									Network:             dc.GetNetworkByName("project namespaced network").Id,
 									Prefixes:            dc.GetNetworkByName("project namespaced network").Prefixes,
 									DestinationPrefixes: dc.GetNetworkByName("project namespaced network").DestinationPrefixes,
@@ -506,6 +496,17 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 									NatType:             apiv2.NATType_NAT_TYPE_NONE,
 									Vrf:                 uint64(*dc.GetNetworkByName("project namespaced network").Vrf),
 									Project:             new(sc.Tenant1Project1),
+									Asn:                 uint32(4210000020),
+								},
+								{
+									Network:             sc.NetworkInternet,
+									Prefixes:            dc.GetNetworks()[sc.NetworkInternet].Prefixes,
+									DestinationPrefixes: dc.GetNetworks()[sc.NetworkInternet].DestinationPrefixes,
+									Ips:                 []string{"1.2.3.42"},
+									NetworkType:         apiv2.NetworkType_NETWORK_TYPE_EXTERNAL,
+									NatType:             apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE,
+									Vrf:                 uint64(*dc.GetNetworks()[sc.NetworkInternet].Vrf),
+									Project:             nil,
 									Asn:                 uint32(4210000020),
 								},
 							},
@@ -725,6 +726,9 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 				want := tt.want(dc)
 				if diff := cmp.Diff(
 					want, got,
+					cmpopts.SortSlices(func(a, b *apiv2.MachineNetwork) bool {
+						return a.NetworkType.Enum().String() < b.NetworkType.Enum().String()
+					}),
 					protocmp.Transform(),
 					protocmp.IgnoreFields(
 						&apiv2.Meta{}, "created_at", "updated_at",

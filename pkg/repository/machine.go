@@ -1691,7 +1691,7 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 				return fmt.Errorf("stream was closed unexpectedly")
 			}
 
-			if change.New == nil || change.New.Allocation == nil {
+			if change.New == nil || change.New.Allocation == nil || change.New.PreAllocated {
 				continue
 			}
 
