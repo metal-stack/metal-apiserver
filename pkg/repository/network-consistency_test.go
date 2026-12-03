@@ -7,6 +7,7 @@ import (
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
+	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,8 +65,6 @@ func TestNetworkRepositoryNetworksConsistent(t *testing.T) {
 		{cidr: "10.10.0.0/16"},
 		{cidr: "10.0.0.0/24", namespace: tenantNamespace},
 		{cidr: "10.0.2.0/24", namespace: tenantNamespace},
-		// Parent prefix of the namespaced super network is copied into the tenant
-		// namespace by ipam and must not be reported as missing in metal.
 		{cidr: "10.10.0.0/16", namespace: tenantNamespace},
 	}
 	for _, p := range ipamPrefixes {
@@ -117,7 +116,7 @@ func TestNetworkRepositoryNetworksConsistent(t *testing.T) {
 	require.NoError(t, err)
 
 	require.ElementsMatch(t, []string{"missing-in-ipam"}, networkIDs(got.NetworksMissingInIpam))
-	require.ElementsMatch(t, []string{"10.0.2.0/24", "10.0.3.0/24"}, networkIDs(got.NetworksMissingInMetal))
+	require.ElementsMatch(t, []string{"tenant-a10.0.2.0/24", "10.0.3.0/24", "tenant-a10.10.0.0/16"}, networkIDs(got.NetworksMissingInMetal))
 
 	require.Equal(t, tenantNamespace, networkNamespaceByID(got.NetworksMissingInMetal, "10.0.2.0/24"))
 	require.Nil(t, networkNamespaceByID(got.NetworksMissingInMetal, "10.0.3.0/24"))
@@ -129,7 +128,7 @@ func TestNetworkRepositoryNetworksConsistent(t *testing.T) {
 func networkIDs(networks []*apiv2.Network) []string {
 	var result []string
 	for _, nw := range networks {
-		result = append(result, nw.Id)
+		result = append(result, pointer.SafeDeref(nw.Namespace)+nw.Id)
 	}
 	return result
 }

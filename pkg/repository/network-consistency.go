@@ -9,7 +9,6 @@ import (
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
-	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 )
 
@@ -18,20 +17,15 @@ import (
 const ipamRootNamespace = "root"
 
 type (
-	networkConsistencyKey struct {
-		// namespace is normalized, the root namespace is represented by an empty string.
-		namespace string
+	metalPrefix struct {
+		uuid      string
 		cidr      string
+		namespace *string
 	}
 
 	ipamPrefix struct {
 		cidr      string
 		namespace *string
-	}
-
-	ipConsistencyKey struct {
-		namespace string
-		ip        string
 	}
 
 	ipamIP struct {
@@ -46,77 +40,13 @@ type (
 // of both systems.
 func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.NetworkServiceIssuesResponse, error) {
 	r.s.log.Info("running network consistency check")
-	metalNetworks, err := r.s.ds.Network().List(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	ipamPrefixes, err := r.listIPAMPrefixes(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	var (
-		metalNetworksByPrefix = make(map[networkConsistencyKey]*metal.Network)
-		// Parent prefixes of namespaced super networks are copied into the namespace of
-		// each child network in ipam. These copies do not have a corresponding metal network.
-		namespacedSuperPrefixes = make(map[string]struct{})
+		response = &adminv2.NetworkServiceIssuesResponse{}
 	)
 
-	for _, mn := range metalNetworks {
-		ns := pointer.SafeDeref(mn.Namespace)
-		for _, prefix := range mn.Prefixes {
-			key := networkConsistencyKey{namespace: ns, cidr: prefix.String()}
-			if _, exists := metalNetworksByPrefix[key]; !exists {
-				metalNetworksByPrefix[key] = mn
-			}
-		}
-		if mn.NetworkType == metal.NetworkTypeSuperNamespaced {
-			for _, prefix := range mn.Prefixes {
-				namespacedSuperPrefixes[prefix.String()] = struct{}{}
-			}
-		}
-	}
-
-	response := &adminv2.NetworkServiceIssuesResponse{}
-
-	for _, mn := range metalNetworks {
-		ns := pointer.SafeDeref(mn.Namespace)
-		missingInIPAM := false
-		for _, prefix := range mn.Prefixes {
-			key := networkConsistencyKey{namespace: ns, cidr: prefix.String()}
-			if _, exists := ipamPrefixes[key]; !exists {
-				missingInIPAM = true
-				break
-			}
-		}
-		if !missingInIPAM {
-			continue
-		}
-
-		network, err := r.convertToProto(ctx, mn)
-		if err != nil {
-			return nil, err
-		}
-		response.NetworksMissingInIpam = append(response.NetworksMissingInIpam, network)
-	}
-
-	for key, prefix := range ipamPrefixes {
-		if _, exists := metalNetworksByPrefix[key]; exists {
-			continue
-		}
-		if key.namespace != "" {
-			if _, exists := namespacedSuperPrefixes[prefix.cidr]; exists {
-				continue
-			}
-		}
-
-		response.NetworksMissingInMetal = append(response.NetworksMissingInMetal, &apiv2.Network{
-			Id:        prefix.cidr,
-			Prefixes:  []string{prefix.cidr},
-			Namespace: prefix.namespace,
-			Meta:      &apiv2.Meta{},
-		})
+	metalPrefixes, ipamPrefixes, err := r.processNetworks(ctx, response)
+	if err != nil {
+		return nil, err
 	}
 
 	metalIPs, err := r.s.UnscopedIP().List(ctx, &apiv2.IPQuery{})
@@ -129,20 +59,14 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		return nil, err
 	}
 
-	metalIPsByKey := make(map[ipConsistencyKey]*apiv2.IP, len(metalIPs))
+	metalIPsByKey := make(map[string]*apiv2.IP, len(metalIPs))
 	for _, ip := range metalIPs {
-		key := ipConsistencyKey{
-			namespace: pointer.SafeDeref(ip.Namespace),
-			ip:        ip.Ip,
-		}
+		key := pointer.SafeDeref(ip.Namespace) + ip.Ip
 		metalIPsByKey[key] = ip
 	}
 
 	for _, ip := range metalIPs {
-		key := ipConsistencyKey{
-			namespace: pointer.SafeDeref(ip.Namespace),
-			ip:        ip.Ip,
-		}
+		key := pointer.SafeDeref(ip.Namespace) + ip.Ip
 		if _, exists := ipamIPs[key]; exists {
 			continue
 		}
@@ -155,9 +79,9 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 		}
 
 		networkID := ""
-		networkKey := networkConsistencyKey{namespace: key.namespace, cidr: ip.cidr}
-		if nw, exists := metalNetworksByPrefix[networkKey]; exists {
-			networkID = nw.ID
+		networkKey := pointer.SafeDeref(ip.namespace) + ip.cidr
+		if nw, exists := metalPrefixes[networkKey]; exists {
+			networkID = nw.uuid
 		}
 
 		response.IpsMissingInMetal = append(response.IpsMissingInMetal, &apiv2.IP{
@@ -173,8 +97,67 @@ func (r *networkRepository) NetworksConsistent(ctx context.Context) (*adminv2.Ne
 	return response, nil
 }
 
-func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[networkConsistencyKey]ipamPrefix, error) {
-	result := make(map[networkConsistencyKey]ipamPrefix)
+func (r *networkRepository) processNetworks(ctx context.Context, response *adminv2.NetworkServiceIssuesResponse) (map[string]metalPrefix, map[string]ipamPrefix, error) {
+	metalPrefixes, err := r.listMetalPrefixes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	ipamPrefixes, err := r.listIPAMPrefixes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for key, prefix := range metalPrefixes {
+		r.s.log.Info("metalprefix", "key", key, "value", prefix)
+		if _, exists := ipamPrefixes[key]; exists {
+			continue
+		}
+
+		response.NetworksMissingInIpam = append(response.NetworksMissingInIpam, &apiv2.Network{
+			Id:        prefix.uuid,
+			Namespace: prefix.namespace,
+			Prefixes:  []string{prefix.cidr},
+		})
+	}
+
+	for key, prefix := range ipamPrefixes {
+		r.s.log.Info("ipamprefix", "key", key, "value", prefix)
+		if _, exists := metalPrefixes[key]; exists {
+			continue
+		}
+
+		response.NetworksMissingInMetal = append(response.NetworksMissingInMetal, &apiv2.Network{
+			Id:        prefix.cidr,
+			Prefixes:  []string{prefix.cidr},
+			Namespace: prefix.namespace,
+			Meta:      &apiv2.Meta{},
+		})
+	}
+	return metalPrefixes, ipamPrefixes, nil
+}
+
+func (r *networkRepository) listMetalPrefixes(ctx context.Context) (map[string]metalPrefix, error) {
+	result := make(map[string]metalPrefix)
+
+	networks, err := r.s.UnscopedNetwork().List(ctx, &apiv2.NetworkQuery{})
+	if err != nil {
+		return nil, err
+	}
+	for _, nw := range networks {
+		for _, cidr := range nw.Prefixes {
+			ns := pointer.SafeDeref(nw.Namespace)
+			key := ns + cidr
+			value := metalPrefix{uuid: nw.Id, cidr: cidr, namespace: &ns}
+			result[key] = value
+			r.s.log.Info("list metal prefixes", "key", key, "value", value)
+		}
+	}
+	return result, nil
+}
+
+func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[string]ipamPrefix, error) {
+	result := make(map[string]ipamPrefix)
 
 	// Always list the root namespace. In ipam the root namespace is called differently
 	// than the empty namespace used in the metal database, so normalize it to the
@@ -184,7 +167,8 @@ func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[networkCo
 		return nil, err
 	}
 	for _, prefix := range prefixes.Prefixes {
-		result[networkConsistencyKey{namespace: "", cidr: prefix.Cidr}] = ipamPrefix{cidr: prefix.Cidr}
+		key := prefix.Cidr
+		result[key] = ipamPrefix{cidr: prefix.Cidr}
 	}
 
 	namespaces, err := r.s.ipam.ListNamespaces(ctx, &ipamv1.ListNamespacesRequest{})
@@ -204,7 +188,8 @@ func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[networkCo
 			return nil, err
 		}
 		for _, prefix := range prefixes.Prefixes {
-			result[networkConsistencyKey{namespace: namespace, cidr: prefix.Cidr}] = ipamPrefix{
+			key := namespace + prefix.Cidr
+			result[key] = ipamPrefix{
 				cidr:      prefix.Cidr,
 				namespace: &namespace,
 			}
@@ -214,10 +199,10 @@ func (r *networkRepository) listIPAMPrefixes(ctx context.Context) (map[networkCo
 	return result, nil
 }
 
-func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[networkConsistencyKey]ipamPrefix) (map[ipConsistencyKey]ipamIP, error) {
-	result := make(map[ipConsistencyKey]ipamIP)
+func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[string]ipamPrefix) (map[string]ipamIP, error) {
+	result := make(map[string]ipamIP)
 
-	for key, prefix := range prefixes {
+	for _, prefix := range prefixes {
 		ips, err := r.s.ipam.ListIPs(ctx, &ipamv1.ListIPsRequest{
 			PrefixCidr: prefix.cidr,
 			Namespace:  prefix.namespace,
@@ -225,12 +210,11 @@ func (r *networkRepository) listIPAMIPs(ctx context.Context, prefixes map[networ
 		if err != nil {
 			return nil, err
 		}
+		ns := pointer.SafeDeref(prefix.namespace)
 
 		for _, ip := range ips.Ip {
-			result[ipConsistencyKey{
-				namespace: key.namespace,
-				ip:        ip,
-			}] = ipamIP{
+			key := ns + ip
+			result[key] = ipamIP{
 				ip:        ip,
 				cidr:      prefix.cidr,
 				namespace: prefix.namespace,
