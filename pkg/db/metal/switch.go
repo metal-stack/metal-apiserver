@@ -172,29 +172,95 @@ func (s *Switch) ConnectMachine(machineID string, machineNics Nics) (int, error)
 	return len(physicalConnections), nil
 }
 
-func (s *Switch) SetVrfOfMachine(m *Machine, vrf string) {
-	affected := map[string]bool{}
-	for _, c := range s.MachineConnections[m.ID] {
-		affected[c.Nic.Identifier] = true
+// SetVrfOfMachine puts all switch ports the given machine is connected to into the given vrf.
+//
+// Connections store a snapshot of the switch nic at the time the machine was
+// connected. The identifier of a nic can change afterwards (e.g. a switch
+// registers again and reports a different identifier, or a legacy nic without
+// identifier gets its mac address as identifier), while the port name stays
+// stable. Therefore a connection is resolved against the current nics by
+// identifier first, then by mac address and finally by port name.
+//
+// An error is returned if a connection cannot be resolved to a nic of this switch,
+// because silently skipping it leaves the port in the wrong vrf.
+func (s *Switch) SetVrfOfMachine(m *Machine, vrf string) error {
+	connections := s.MachineConnections[m.ID]
+	if len(connections) == 0 {
+		return nil
 	}
 
-	if len(affected) == 0 {
-		return
-	}
-
-	nics := Nics{}
-	for k, old := range s.Nics.MapByIdentifier() {
-		e := old
-		if _, ok := affected[k]; ok {
-			e.Vrf = vrf
+	var (
+		byIdentifier = map[string]int{}
+		byMac        = map[string]int{}
+		byName       = map[string]int{}
+	)
+	for i, nic := range s.Nics {
+		if nic.Identifier != "" {
+			byIdentifier[nic.Identifier] = i
 		}
-		nics = append(nics, *e)
+		if nic.MacAddress != "" {
+			byMac[nic.MacAddress] = i
+		}
+		if nic.Name != "" {
+			byName[nic.Name] = i
+		}
 	}
 
-	slices.SortFunc(nics, func(a, b Nic) int {
-		return strings.Compare(a.Identifier, b.Identifier)
+	resolve := func(c Connection) (int, bool) {
+		if c.Nic.Identifier != "" {
+			if i, ok := byIdentifier[c.Nic.Identifier]; ok {
+				return i, true
+			}
+		}
+		// legacy nics were identified by their mac address
+		for _, mac := range []string{c.Nic.MacAddress, c.Nic.Identifier} {
+			if mac == "" {
+				continue
+			}
+			if i, ok := byMac[mac]; ok {
+				return i, true
+			}
+			if i, ok := byIdentifier[mac]; ok {
+				return i, true
+			}
+		}
+		if c.Nic.Name != "" {
+			if i, ok := byName[c.Nic.Name]; ok {
+				return i, true
+			}
+		}
+		return 0, false
+	}
+
+	var (
+		affected   []int
+		unresolved []string
+	)
+	for _, c := range connections {
+		i, ok := resolve(c)
+		if !ok {
+			unresolved = append(unresolved, fmt.Sprintf("%s (identifier %q)", c.Nic.Name, c.Nic.Identifier))
+			continue
+		}
+		affected = append(affected, i)
+	}
+
+	if len(unresolved) > 0 {
+		return fmt.Errorf("unable to resolve connections of machine %s to ports of switch %s: %s", m.ID, s.ID, strings.Join(unresolved, ", "))
+	}
+
+	for _, i := range affected {
+		s.Nics[i].Vrf = vrf
+	}
+
+	slices.SortStableFunc(s.Nics, func(a, b Nic) int {
+		if c := strings.Compare(a.Identifier, b.Identifier); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
 	})
-	s.Nics = nics
+
+	return nil
 }
 
 // TranslateNicMap creates a NicMap where the keys are translated to the naming convention of the target OS

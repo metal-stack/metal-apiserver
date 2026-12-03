@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/metal-stack/api/go/errorutil"
-	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
 	"github.com/metal-stack/api/go/metalstack/infra/v2/infrav2connect"
@@ -112,17 +111,12 @@ func (s *switchServiceServer) Heartbeat(ctx context.Context, rq *infrav2.SwitchS
 	}
 
 	if updated {
-		updateReq := &adminv2.SwitchServiceUpdateRequest{
-			Id: sw.Id,
-			UpdateMeta: &apiv2.UpdateMeta{
-				UpdatedAt:       sw.Meta.UpdatedAt,
-				LockingStrategy: apiv2.OptimisticLockingStrategy_OPTIMISTIC_LOCKING_STRATEGY_CLIENT,
-			},
-			Nics: sw.Nics,
-		}
-		_, err := s.repo.Switch().Update(ctx, rq.Id, updateReq)
+		// only the port states are written back, all other nic fields (e.g. identifier and vrf) stay untouched.
+		// the update is done with optimistic locking against the version the states were computed from,
+		// so concurrent changes (e.g. a vrf being set) are never overwritten.
+		err := s.repo.Switch().AdditionalMethods().UpdateNicStates(ctx, sw.Id, sw.Meta.UpdatedAt.AsTime(), sw.Nics)
 		if err != nil {
-			return nil, err
+			return nil, errorutil.Convert(err)
 		}
 	}
 

@@ -1,6 +1,7 @@
 package infra
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -826,6 +827,148 @@ func Test_switchServiceServer_Heartbeat(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func Test_switchServiceServer_HeartbeatDoesNotAlterNics(t *testing.T) {
+	ctx := t.Context()
+
+	dc := test.NewDatacenter(t)
+	log := dc.GetTestStore().GetLogger()
+	defer dc.Close()
+
+	dc.Create(&sc.SwitchesWithMachinesDatacenter)
+	defer dc.Cleanup()
+
+	ds := dc.GetTestStore().GetDatastore()
+
+	// simulate a legacy nic which was stored without identifier but with a mac address and a vrf
+	sw, err := ds.Switch().Get(ctx, sc.P01Rack01Switch2)
+	require.NoError(t, err)
+	sw.Nics[0].Identifier = ""
+	sw.Nics[0].MacAddress = "aa:bb:cc:dd:ee:ff"
+	sw.Nics[0].Vrf = "Vrf100"
+	require.NoError(t, ds.Switch().Update(ctx, sw))
+
+	s := &switchServiceServer{
+		log:  log,
+		repo: dc.GetTestStore().Store,
+	}
+
+	_, err = s.Heartbeat(ctx, &infrav2.SwitchServiceHeartbeatRequest{
+		Id:       sc.P01Rack01Switch2,
+		Duration: durationpb.New(time.Second),
+		PortStates: map[string]apiv2.SwitchPortStatus{
+			"Ethernet0": apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_DOWN,
+			"Ethernet1": apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_DOWN,
+		},
+	})
+	require.NoError(t, err)
+
+	got, err := ds.Switch().Get(ctx, sc.P01Rack01Switch2)
+	require.NoError(t, err)
+
+	nic, found := lo.Find(got.Nics, func(n metal.Nic) bool { return n.Name == sw.Nics[0].Name })
+	require.True(t, found)
+	require.Empty(t, nic.Identifier, "heartbeat must not rewrite the nic identifier")
+	require.Equal(t, "aa:bb:cc:dd:ee:ff", nic.MacAddress)
+	require.Equal(t, "Vrf100", nic.Vrf)
+	require.Equal(t, metal.SwitchPortStatusDown, nic.State.Actual)
+	require.Len(t, got.Nics, len(sw.Nics))
+}
+
+func Test_switchRepository_UpdateNicStatesDetectsConcurrentChanges(t *testing.T) {
+	ctx := t.Context()
+
+	dc := test.NewDatacenter(t)
+	defer dc.Close()
+
+	dc.Create(&sc.SwitchesWithMachinesDatacenter)
+	defer dc.Cleanup()
+
+	var (
+		ds   = dc.GetTestStore().GetDatastore()
+		repo = dc.GetTestStore().Store
+	)
+
+	// the heartbeat reads the switch ...
+	read, err := repo.Switch().Get(ctx, sc.P01Rack01Switch2)
+	require.NoError(t, err)
+
+	// ... meanwhile the machine gets enslaved into a vrf ...
+	sw, err := ds.Switch().Get(ctx, sc.P01Rack01Switch2)
+	require.NoError(t, err)
+	sw.Nics[0].Vrf = "Vrf100"
+	require.NoError(t, ds.Switch().Update(ctx, sw))
+
+	// ... and the heartbeat must not overwrite this change
+	read.Nics[0].State.Actual = apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_DOWN
+	err = repo.Switch().AdditionalMethods().UpdateNicStates(ctx, read.Id, read.Meta.UpdatedAt.AsTime(), read.Nics)
+	require.Error(t, err)
+	require.True(t, errorutil.IsAborted(err), "expected aborted error, got: %v", err)
+
+	got, err := ds.Switch().Get(ctx, sc.P01Rack01Switch2)
+	require.NoError(t, err)
+	require.Equal(t, "Vrf100", got.Nics[0].Vrf)
+}
+
+func Test_switchRepository_SetVrfAtSwitchesRetriesConflicts(t *testing.T) {
+	ctx := t.Context()
+
+	dc := test.NewDatacenter(t)
+	defer dc.Close()
+
+	dc.Create(&sc.SwitchesWithMachinesDatacenter)
+	defer dc.Cleanup()
+
+	var (
+		ds   = dc.GetTestStore().GetDatastore()
+		repo = dc.GetTestStore().Store
+		m    = &metal.Machine{Base: metal.Base{ID: sc.Machine1}, RackID: sc.P01Rack01}
+	)
+
+	// simulate heartbeats which concurrently modify the switches the machine is connected to
+	var (
+		stop = make(chan struct{})
+		done = make(chan struct{})
+	)
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			for _, id := range []string{sc.P01Rack01Switch1, sc.P01Rack01Switch2} {
+				sw, err := ds.Switch().Get(ctx, id)
+				if err != nil {
+					continue
+				}
+				sw.Description = time.Now().String()
+				_ = ds.Switch().Update(ctx, sw)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}()
+
+	for i := range 10 {
+		vrf := fmt.Sprintf("vrf%d", i)
+		_, err := repo.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, m, vrf)
+		require.NoError(t, err)
+
+		for _, id := range []string{sc.P01Rack01Switch1, sc.P01Rack01Switch2} {
+			sw, err := ds.Switch().Get(ctx, id)
+			require.NoError(t, err)
+			for _, con := range sw.MachineConnections[sc.Machine1] {
+				nic, found := lo.Find(sw.Nics, func(n metal.Nic) bool { return n.Name == con.Nic.Name })
+				require.True(t, found)
+				require.Equal(t, vrf, nic.Vrf, "vrf of port %s at switch %s", nic.Name, id)
+			}
+		}
+	}
+
+	close(stop)
+	<-done
 }
 
 // added this test here because using testStore inside the repository package creates an import cycle

@@ -933,6 +933,7 @@ func TestSwitch_SetVrfOfMachine(t *testing.T) {
 		m        *Machine
 		vrf      string
 		wantNics Nics
+		wantErr  bool
 	}{
 		{
 			name: "switch is not connected to machine, nothing to do",
@@ -995,10 +996,158 @@ func TestSwitch_SetVrfOfMachine(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "set vrf when the connection still has the old identifier but the same port name",
+			s: &Switch{
+				Nics: Nics{
+					{
+						Identifier: "aa:bb:cc:dd:ee:ff",
+						Name:       "Ethernet0",
+						Vrf:        "vrf200",
+					},
+					{
+						Identifier: "aa:bb:cc:dd:ee:fe",
+						Name:       "Ethernet1",
+						Vrf:        "vrf300",
+					},
+				},
+				MachineConnections: ConnectionMap{
+					"m1": {
+						{
+							Nic:       Nic{Name: "Ethernet1"},
+							MachineID: "m1",
+						},
+					},
+				},
+			},
+			m: &Machine{
+				ID: "m1",
+			},
+			vrf: "vrf100",
+			wantNics: Nics{
+				{
+					Identifier: "aa:bb:cc:dd:ee:fe",
+					Name:       "Ethernet1",
+					Vrf:        "vrf100",
+				},
+				{
+					Identifier: "aa:bb:cc:dd:ee:ff",
+					Name:       "Ethernet0",
+					Vrf:        "vrf200",
+				},
+			},
+		},
+		{
+			name: "nics with an empty identifier are not dropped",
+			s: &Switch{
+				Nics: Nics{
+					{
+						Name: "Ethernet0",
+					},
+					{
+						Identifier: "aa:bb:cc:dd:ee:ff",
+						Name:       "Ethernet1",
+					},
+				},
+				MachineConnections: ConnectionMap{
+					"m1": {
+						{
+							Nic:       Nic{Name: "Ethernet1"},
+							MachineID: "m1",
+						},
+					},
+				},
+			},
+			m: &Machine{
+				ID: "m1",
+			},
+			vrf: "vrf100",
+			wantNics: Nics{
+				{
+					Name: "Ethernet0",
+				},
+				{
+					Identifier: "aa:bb:cc:dd:ee:ff",
+					Name:       "Ethernet1",
+					Vrf:        "vrf100",
+				},
+			},
+		},
+		{
+			name: "legacy connection without identifier is resolved by mac address",
+			s: &Switch{
+				Nics: Nics{
+					{
+						Identifier: "aa:bb:cc:dd:ee:ff",
+						MacAddress: "aa:bb:cc:dd:ee:ff",
+						Name:       "swp1",
+					},
+					{
+						Identifier: "aa:bb:cc:dd:ee:fe",
+						MacAddress: "aa:bb:cc:dd:ee:fe",
+						Name:       "swp2",
+					},
+				},
+				MachineConnections: ConnectionMap{
+					"m1": {
+						{
+							Nic:       Nic{MacAddress: "aa:bb:cc:dd:ee:fe", Name: "swp-renamed"},
+							MachineID: "m1",
+						},
+					},
+				},
+			},
+			m:   &Machine{ID: "m1"},
+			vrf: "vrf100",
+			wantNics: Nics{
+				{
+					Identifier: "aa:bb:cc:dd:ee:fe",
+					MacAddress: "aa:bb:cc:dd:ee:fe",
+					Name:       "swp2",
+					Vrf:        "vrf100",
+				},
+				{
+					Identifier: "aa:bb:cc:dd:ee:ff",
+					MacAddress: "aa:bb:cc:dd:ee:ff",
+					Name:       "swp1",
+				},
+			},
+		},
+		{
+			name: "unresolvable connection returns an error and does not change anything",
+			s: &Switch{
+				Nics: Nics{
+					{
+						Identifier: "aa:bb:cc:dd:ee:ff",
+						Name:       "Ethernet0",
+					},
+				},
+				MachineConnections: ConnectionMap{
+					"m1": {
+						{
+							Nic:       Nic{Identifier: "unknown", Name: "Ethernet99"},
+							MachineID: "m1",
+						},
+					},
+				},
+			},
+			m:   &Machine{ID: "m1"},
+			vrf: "vrf100",
+			wantNics: Nics{
+				{
+					Identifier: "aa:bb:cc:dd:ee:ff",
+					Name:       "Ethernet0",
+				},
+			},
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.s.SetVrfOfMachine(tt.m, tt.vrf)
+			err := tt.s.SetVrfOfMachine(tt.m, tt.vrf)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Switch.SetVrfOfMachine() error = %v, wantErr %v", err, tt.wantErr)
+			}
 			if diff := cmp.Diff(tt.wantNics, tt.s.Nics); diff != "" {
 				t.Errorf("Switch.SetVrfOfMachine() diff = %s", diff)
 			}
