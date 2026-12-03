@@ -316,7 +316,7 @@ func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServic
 
 	r.s.log.Info("machine create enqueued, polling for completion", "info", info)
 
-	_, err = r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID)
+	_, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{Timeout: new(15 * time.Second)}, info.Queue, info.ID)
 	if err == nil {
 		r.s.log.Info("machine creation succeeded", "allocation-uuid", allocationUUID)
 		return r.find(ctx, &apiv2.MachineQuery{Allocation: &apiv2.MachineAllocationQuery{Uuid: new(allocationUUID)}})

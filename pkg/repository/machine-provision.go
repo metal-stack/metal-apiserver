@@ -54,7 +54,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 		asn uint32
 
 		machineVPN      *metal.MachineVPN
-		machineNetworks []*metal.MachineNetwork
+		machineNetworks = make([]*metal.MachineNetwork, len(payload.Networks))
 	)
 
 	g.Go(func() error {
@@ -89,14 +89,14 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 		return err
 	}
 
-	for _, nwSpec := range payload.Networks {
+	for i, nwSpec := range payload.Networks {
 		g.Go(func() error {
 			nw, err := r.UnscopedMachine().AdditionalMethods().allocateMachineIPsTask(ctx, machine.ID, payload.Project, payload.Name, nwSpec, asn)
 			if err != nil {
 				return err
 			}
 
-			machineNetworks = append(machineNetworks, nw)
+			machineNetworks[i] = nw
 
 			return nil
 		})
