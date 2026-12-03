@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/hibiken/asynq"
@@ -59,7 +58,7 @@ func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.Machine
 	}, nil
 }
 
-func (r *machineRepository) enqueueDecommissionResources(ctx context.Context, allocactionUUID string) (*asynq.TaskInfo, error) {
+func (r *machineRepository) enqueueDecommissionResources(ctx context.Context, allocationUUID string) (*asynq.TaskInfo, error) {
 	var (
 		machineIpAllocationUUIDs []string
 		headscaleNodeID          *uint64
@@ -67,7 +66,7 @@ func (r *machineRepository) enqueueDecommissionResources(ctx context.Context, al
 
 	m, err := r.find(ctx, &apiv2.MachineQuery{
 		Allocation: &apiv2.MachineAllocationQuery{
-			Uuid: &allocactionUUID,
+			Uuid: &allocationUUID,
 		},
 	})
 	if err != nil {
@@ -111,14 +110,14 @@ func (r *machineRepository) enqueueDecommissionResources(ctx context.Context, al
 	}
 
 	info, err := r.s.task.NewTask(&task.MachineDecommissionPayload{
-		AllocationUUID:           allocactionUUID,
+		AllocationUUID:           allocationUUID,
 		HeadscaleNodeID:          headscaleNodeID,
 		MachineIpAllocationUUIDs: machineIpAllocationUUIDs,
 		Partition:                m.PartitionID,
 		Project:                  m.Allocation.Project,
 		RackID:                   m.RackID,
 		UUID:                     m.ID,
-	}, asynq.Deadline(time.Now().Add(15*time.Second)), asynq.MaxRetry(5))
+	})
 	if err != nil {
 		return nil, errorutil.NewInternal(err)
 	}
@@ -246,6 +245,7 @@ func (r *machineRepository) releaseAllocationTask(ctx context.Context, payload *
 
 	m.Allocation = nil
 	m.PreAllocated = false
+	m.Tags = nil // TODO: distinguish if tags came from an operator?
 
 	if err := r.s.ds.Machine().Update(ctx, m); err != nil {
 		return fmt.Errorf("unable to remove machine allocation: %w", err)

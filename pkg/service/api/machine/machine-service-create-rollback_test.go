@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 func TestMachineCreate_Rollback(t *testing.T) {
@@ -147,6 +148,10 @@ func TestMachineCreate_Rollback(t *testing.T) {
 		require.Len(c, ips, len(ipsBefore))
 		// TODO check ASN is released
 	}, 90*time.Second, 1*time.Second)
+
+	require.NoError(t, dc.Assert(nil, protocmp.IgnoreFields(
+		&apiv2.MachineRecentProvisioningEvents{}, "events", "last_event_time",
+	)))
 
 	bmcCancelWatch()
 	require.NoError(t, g.Wait())
