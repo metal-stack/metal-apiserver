@@ -328,7 +328,7 @@ func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServic
 
 		// maybe the user cancelled the request, we can now wait independently for the outcome
 		updatedInfo, err := r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
-			Timeout: new(20 * time.Second),
+			Timeout: new(time.Duration(0)),
 		}, info.Queue, info.ID)
 		if err != nil {
 			r.s.log.Error("unable to wait until task completion, resources potentially leaked during allocation", "info", info, "error", err)
@@ -342,13 +342,20 @@ func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServic
 
 		r.s.log.Warn("failed machine provisioning, trying to decommission leaked resources", "info", updatedInfo)
 
-		decommissionInfo, err := r.enqueueDecommissionResources(ctx, allocationUUID)
+		decommissionInfo, err := r.s.UnscopedMachine().AdditionalMethods().enqueueDecommissionResources(ctx, allocationUUID)
 		if err != nil {
+			if errorutil.IsNotFound(err) {
+				r.s.log.Info("no machine holds the failed allocation, nothing to roll back", "info", updatedInfo)
+				return
+			}
+
 			r.s.log.Error("unable to enqueue decommission task, resources potentially leaked during allocation", "info", updatedInfo, "error", err)
 			return
 		}
 
-		decommissionInfo, err = r.s.Task().WatchForTaskCompletion(ctx, nil, decommissionInfo.Queue, decommissionInfo.ID)
+		decommissionInfo, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+			Timeout: new(time.Duration(0)),
+		}, decommissionInfo.Queue, decommissionInfo.ID)
 		if err != nil {
 			r.s.log.Error("unable to wait until failed machine provisioning decommission task completion, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
 			return
