@@ -2,6 +2,7 @@ package server
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
@@ -14,6 +15,10 @@ func NewServer(log *slog.Logger, store *repository.Store, redis *redis.Client) (
 		redis,
 		asynq.Config{
 			Concurrency: 10,
+			RetryDelayFunc: func(n int, e error, t *asynq.Task) time.Duration {
+				return 1 * time.Second
+			},
+			DelayedTaskCheckInterval: 200 * time.Millisecond,
 			// Optionally specify multiple queues with different priority.
 			// Queues: map[string]int{
 			// 	"critical": 6,

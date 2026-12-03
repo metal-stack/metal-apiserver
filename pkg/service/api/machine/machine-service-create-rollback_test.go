@@ -2,21 +2,24 @@ package machine
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"uuid"
 
-	"github.com/metal-stack/api/go/errorutil"
+	"github.com/google/go-cmp/cmp"
+	"github.com/metal-stack/api/go/enum"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/repository"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	sc "github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
 	"github.com/metal-stack/metal-apiserver/pkg/token"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 )
 
 func TestMachineCreate_Rollback(t *testing.T) {
@@ -29,7 +32,7 @@ func TestMachineCreate_Rollback(t *testing.T) {
 	}
 	ctx = token.ContextWithToken(ctx, &testToken)
 
-	dc := test.NewDatacenter(t)
+	dc := test.NewDatacenter(t, test.WithInjectProvisioningError(true))
 	log := dc.GetTestStore().GetLogger()
 
 	testDC := sc.DefaultDatacenter
@@ -74,7 +77,48 @@ func TestMachineCreate_Rollback(t *testing.T) {
 		log:  log,
 		repo: dc.GetTestStore().Store,
 	}
-	req := &apiv2.MachineServiceCreateRequest{
+
+	g, _ := errgroup.WithContext(t.Context())
+
+	bmcCtx, bmcCancelWatch := context.WithCancel(t.Context())
+	defer bmcCancelWatch()
+
+	strVal, err := enum.GetStringValue(apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
+	require.NoError(t, err)
+
+	g.Go(func() error {
+		msgs := dc.GetTestStore().GetQueue().WaitMachineCommand(bmcCtx, sc.Partition1)
+
+		select {
+		case msg := <-msgs:
+			if diff := cmp.Diff(*strVal, msg.Command); diff != "" {
+				return fmt.Errorf("bmc cmd diff: %s", diff)
+			}
+
+			_, err := dc.GetTestStore().UnscopedMachine().AdditionalMethods().BMCCommandDone(bmcCtx, &infrav2.BMCCommandDoneRequest{
+				CommandId: msg.CommandID,
+				Error:     nil,
+			})
+			if err != nil {
+				return err
+			}
+
+			return nil
+		case <-bmcCtx.Done():
+			return nil
+		}
+	})
+
+	machinesBefore, err := dc.GetTestStore().Store.Machine(sc.Tenant1Project1).List(ctx, &apiv2.MachineQuery{})
+	require.NoError(t, err)
+
+	ipsBefore, err := dc.GetTestStore().Store.UnscopedIP().List(ctx, &apiv2.IPQuery{})
+	require.NoError(t, err)
+
+	createCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	resp, err := m.Create(createCtx, &apiv2.MachineServiceCreateRequest{
 		Name:           "testmachine",
 		Project:        sc.Tenant1Project1,
 		Partition:      new(sc.Partition1),
@@ -85,34 +129,25 @@ func TestMachineCreate_Rollback(t *testing.T) {
 			{Network: sc.NetworkInternet, Ips: []string{"1.2.3.42"}},
 			{Network: projectNetworkId},
 		},
-	}
+	})
 
-	machinesBefore, err := dc.GetTestStore().Store.Machine(sc.Tenant1Project1).List(ctx, &apiv2.MachineQuery{})
-	require.NoError(t, err)
-
-	ipsBefore, err := dc.GetTestStore().Store.UnscopedIP().List(ctx, &apiv2.IPQuery{})
-	require.NoError(t, err)
-
-	// Inject failing rethinkdb right before storing the machine with the allocation
-	ctx = context.WithValue(ctx, repository.InjectRethinkDbError("true"), "rethinkdb error injected")
-
-	resp, err := m.Create(ctx, req)
-	require.EqualError(t, err, errorutil.Internal("injected error:rethinkdb error injected").Error())
+	require.ErrorContains(t, err, "triggering provisioning error despite everything worked out nicely")
 	require.Nil(t, resp)
-
-	machines, err := dc.GetTestStore().Store.Machine(sc.Tenant1Project1).List(ctx, &apiv2.MachineQuery{})
-	require.NoError(t, err)
-	// Same amount of machines as before
-	require.Len(t, machines, len(machinesBefore))
 
 	// Let the ip delete task do its work
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		machines, err := dc.GetTestStore().Store.Machine(sc.Tenant1Project1).List(ctx, &apiv2.MachineQuery{})
+		require.NoError(c, err)
+		// Same amount of machines as before
+		require.Len(c, machines, len(machinesBefore))
+
 		ips, err := dc.GetTestStore().Store.UnscopedIP().List(ctx, &apiv2.IPQuery{})
 		require.NoError(c, err)
 		// Same amount of ips as before
 		require.Len(c, ips, len(ipsBefore))
-	}, 5*time.Second, 100*time.Millisecond)
+		// TODO check ASN is released
+	}, 90*time.Second, 1*time.Second)
 
-	// TODO check ASN is released
-
+	bmcCancelWatch()
+	require.NoError(t, g.Wait())
 }

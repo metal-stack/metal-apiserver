@@ -22,10 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-type (
-	InjectRethinkDbError string
-)
-
 func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) error {
 	payload, err := task.DecodePayload[*task.MachineProvisionPayload](t.Payload())
 	if err != nil {
@@ -155,12 +151,15 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 	r.log.Debug("metal-hammer notification pushed after machine allocation")
 
+	if r.testInjectProvisioningError {
+		return fmt.Errorf("testing toggle: triggering provisioning error despite everything worked out nicely")
+	}
+
 	return nil
 }
 
 func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *task.MachineProvisionPayload) (*metal.Machine, error) {
 	machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
-		Preallocated: new(true),
 		Allocation: &apiv2.MachineAllocationQuery{
 			Uuid: &spec.AllocationUUID,
 		},
@@ -176,7 +175,13 @@ func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *
 	// TODO: in general we must ensure after finding the machine candidate that it is not in decommissioning state and that the connected switches already unconfigured the machine ports to pxe boot vrf
 
 	if spec.UUID != nil {
-		machine, err := r.s.ds.Machine().Get(ctx, *spec.UUID)
+		machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+			Uuid:    spec.UUID,
+			Waiting: new(true),
+		}))
+		if err != nil {
+			return nil, fmt.Errorf("unable to find machine from machine allocation in waiting state: %w", err)
+		}
 
 		machine.PreAllocated = true
 		machine.Allocation = &metal.MachineAllocation{

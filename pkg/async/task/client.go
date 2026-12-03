@@ -80,12 +80,18 @@ type WatchConfig struct {
 }
 
 func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, queue, id string) (*asynq.TaskInfo, error) {
+	// a task is put to archive if it failed and will not be retried, to completed if it succeeds successfully
+	return c.watchForTaskCompletion(ctx, cfg, queue, id, asynq.TaskStateArchived, asynq.TaskStateCompleted)
+}
+
+func (c *Client) WatchForTaskSuccess(ctx context.Context, cfg *WatchConfig, queue, id string) (*asynq.TaskInfo, error) {
+	return c.watchForTaskCompletion(ctx, cfg, queue, id, asynq.TaskStateCompleted)
+}
+
+func (c *Client) watchForTaskCompletion(ctx context.Context, cfg *WatchConfig, queue, id string, finalStates ...asynq.TaskState) (*asynq.TaskInfo, error) {
 	var (
 		timeout  = defaultTaskWatchTimeout
 		interval = defaultTaskWatchPollInterval
-
-		// a task is put to archive if it failed and will not be retried, to completed if it succeeds successfully
-		finalStates = []asynq.TaskState{asynq.TaskStateArchived, asynq.TaskStateCompleted}
 
 		// this is just for nicer error messages
 		finalStatesString = func() string {

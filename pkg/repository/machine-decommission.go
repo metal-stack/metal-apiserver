@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/hibiken/asynq"
@@ -12,7 +13,6 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
-	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -36,15 +36,47 @@ func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.Machine
 		return nil, errorutil.WrapConnectErr(connect.CodeInvalidArgument, err)
 	}
 
+	info, err := r.enqueueDecommissionResources(ctx, m.Allocation.UUID)
+	if err != nil {
+		return nil, err
+	}
+
+	r.s.log.Info("machine decommission enqueued, polling for completion", "info", info)
+
+	if _, err = r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	}
+
+	converted, err := r.convertToProto(ctx, m)
+	if err != nil {
+		return nil, protoConversionError(err)
+	}
+
+	converted.Meta.DeletionTaskId = &info.ID
+
+	return &apiv2.MachineServiceDeleteResponse{
+		Machine: converted,
+	}, nil
+}
+
+func (r *machineRepository) enqueueDecommissionResources(ctx context.Context, allocactionUUID string) (*asynq.TaskInfo, error) {
 	var (
-		alloc                    = pointer.SafeDeref(m.Allocation)
 		machineIpAllocationUUIDs []string
 		headscaleNodeID          *uint64
 	)
 
-	for _, nw := range alloc.MachineNetworks {
+	m, err := r.find(ctx, &apiv2.MachineQuery{
+		Allocation: &apiv2.MachineAllocationQuery{
+			Uuid: &allocactionUUID,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	for _, nw := range m.Allocation.MachineNetworks {
 		for _, ipAddress := range nw.IPs {
-			ip, err := r.s.IP(req.Project).Get(ctx, ipAddress)
+			ip, err := r.s.IP(m.Allocation.Project).Get(ctx, ipAddress)
 			if err != nil {
 				if errorutil.IsNotFound(err) {
 					continue
@@ -57,8 +89,8 @@ func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.Machine
 		}
 	}
 
-	if alloc.Role == metal.RoleFirewall && r.s.UnscopedVPN().Enabled() && alloc.VPN != nil {
-		node, err := r.s.VPN(alloc.Project).getNode(ctx, m.ID, alloc.Project)
+	if m.Allocation.Role == metal.RoleFirewall && r.s.UnscopedVPN().Enabled() && m.Allocation.VPN != nil {
+		node, err := r.s.VPN(m.Allocation.Project).getNode(ctx, m.ID, m.Allocation.Project)
 
 		switch {
 		case err == nil:
@@ -79,34 +111,19 @@ func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.Machine
 	}
 
 	info, err := r.s.task.NewTask(&task.MachineDecommissionPayload{
-		AllocationUUID:           alloc.UUID,
+		AllocationUUID:           allocactionUUID,
 		HeadscaleNodeID:          headscaleNodeID,
 		MachineIpAllocationUUIDs: machineIpAllocationUUIDs,
 		Partition:                m.PartitionID,
-		Project:                  alloc.Project,
+		Project:                  m.Allocation.Project,
 		RackID:                   m.RackID,
 		UUID:                     m.ID,
-	})
+	}, asynq.Deadline(time.Now().Add(15*time.Second)), asynq.MaxRetry(5))
 	if err != nil {
 		return nil, errorutil.NewInternal(err)
 	}
 
-	r.s.log.Info("machine decommission enqueued, polling for completion", "info", info)
-
-	if _, err = r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
-	}
-
-	converted, err := r.convertToProto(ctx, m)
-	if err != nil {
-		return nil, protoConversionError(err)
-	}
-
-	converted.Meta.DeletionTaskId = &info.ID
-
-	return &apiv2.MachineServiceDeleteResponse{
-		Machine: converted,
-	}, nil
+	return info, nil
 }
 
 func (r *Store) MachineDecommissionHandleFn(ctx context.Context, t *asynq.Task) error {

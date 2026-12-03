@@ -309,18 +309,59 @@ func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServic
 		Labels:          labels,
 		PlacementLabels: placementLabels,
 		Networks:        networks,
-	})
+	}, asynq.Deadline(time.Now().Add(15*time.Second)), asynq.MaxRetry(5))
 	if err != nil {
 		return nil, err
 	}
 
 	r.s.log.Info("machine create enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	_, err = r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID)
+	if err == nil {
+		r.s.log.Info("machine creation succeeded", "allocation-uuid", allocationUUID)
+		return r.find(ctx, &apiv2.MachineQuery{Allocation: &apiv2.MachineAllocationQuery{Uuid: new(allocationUUID)}})
 	}
 
-	return r.find(ctx, &apiv2.MachineQuery{Allocation: &apiv2.MachineAllocationQuery{Uuid: new(allocationUUID)}})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+
+		// maybe the user cancelled the request, we can now wait independently for the outcome
+		updatedInfo, err := r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+			Timeout: new(20 * time.Second),
+		}, info.Queue, info.ID)
+		if err != nil {
+			r.s.log.Error("unable to wait until task completion, resources potentially leaked during allocation", "info", info, "error", err)
+			return
+		}
+
+		if updatedInfo.State != asynq.TaskStateArchived {
+			// everything worked out fine
+			return
+		}
+
+		r.s.log.Warn("failed machine provisioning, trying to decommission leaked resources", "info", updatedInfo)
+
+		decommissionInfo, err := r.enqueueDecommissionResources(ctx, allocationUUID)
+		if err != nil {
+			r.s.log.Error("unable to enqueue decommission task, resources potentially leaked during allocation", "info", updatedInfo, "error", err)
+			return
+		}
+
+		decommissionInfo, err = r.s.Task().WatchForTaskCompletion(ctx, nil, decommissionInfo.Queue, decommissionInfo.ID)
+		if err != nil {
+			r.s.log.Error("unable to wait until failed machine provisioning decommission task completion, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
+			return
+		}
+
+		if decommissionInfo.State != asynq.TaskStateArchived {
+			r.s.log.Info("failed machine provisioning decommission task completed", "info", decommissionInfo, "error", err)
+		} else {
+			r.s.log.Error("failed machine provisioning decommission task failed, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
+		}
+	}()
+
+	return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
 }
 
 func (r *machineRepository) update(ctx context.Context, m *metal.Machine, req *apiv2.MachineServiceUpdateRequest) (*metal.Machine, error) {
@@ -1553,7 +1594,7 @@ func (r *machineRepository) MachineBMCCommand(ctx context.Context, machineUUID, 
 		Command:   cmd,
 		CommandID: commandId,
 	},
-		asynq.Timeout(bmcCommandTimeout),
+		asynq.Deadline(time.Now().Add(bmcCommandTimeout)),
 		asynq.MaxRetry(0),
 	)
 	if err != nil {
@@ -1580,13 +1621,18 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		log       = r.s.log.With("machine-id", machineID)
 
 		getAllocation = func() (*apiv2.MachineAllocation, error) {
-			machine, err := r.s.UnscopedMachine().Get(ctx, machineID)
+			machine, err := r.s.UnscopedMachine().AdditionalMethods().get(ctx, machineID)
 			if err != nil {
 				return nil, err
 			}
 
-			if machine.Allocation != nil {
-				return machine.Allocation, nil
+			if machine.Allocation != nil && !machine.PreAllocated {
+				converted, err := r.s.UnscopedMachine().AdditionalMethods().convertToProto(ctx, machine)
+				if err != nil {
+					return nil, err
+				}
+
+				return converted.Allocation, nil
 			}
 
 			return nil, nil
