@@ -2151,6 +2151,30 @@ func (r *Store) MachineDecommissionHandleFn(ctx context.Context, t *asynq.Task) 
 		return err
 	}
 
+	// this task might be retried, e.g. when the bmc command did not complete in time.
+	// in the meantime the machine might already have been allocated again, in this case
+	// it must neither be rebooted nor taken out of the vrf of the new allocation.
+	m, err := r.ds.Machine().Get(ctx, payload.UUID)
+	if err != nil && !errorutil.IsNotFound(err) {
+		return fmt.Errorf("unable to get machine: %w", err)
+	}
+	if m != nil && m.Allocation != nil && m.Allocation.UUID != payload.AllocationUUID {
+		r.log.Info("machine was allocated again in the meantime, skipping switch reconfiguration and bmc command", "machine", payload.UUID, "allocation-uuid", m.Allocation.UUID)
+		return nil
+	}
+
+	// the switch ports must be taken out of the tenant vrf before the machine is rebooted,
+	// otherwise it can not pxe boot. this is the same order as in the metal-api.
+	// TODO: the function signature is a bit unfortunate for the machine deletion because we do not have the full machine in the payload but only id and rack id is needed
+	if _, err := r.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, &metal.Machine{
+		ID:     payload.UUID,
+		RackID: payload.RackID,
+	}, ""); err != nil {
+		return fmt.Errorf("unable to set machine back into pxe boot vrf: %w", err)
+	}
+
+	r.log.Debug("machine decommission triggered switch reconfiguration")
+
 	r.log.Debug("send bmc command to decommission machine")
 
 	taskID, err := r.UnscopedMachine().AdditionalMethods().MachineBMCCommand(ctx, payload.UUID, payload.Partition, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
@@ -2163,16 +2187,6 @@ func (r *Store) MachineDecommissionHandleFn(ctx context.Context, t *asynq.Task) 
 	}
 
 	r.log.Debug("machine delete bmc command issued")
-
-	// TODO: the function signature is a bit unfortunate for the machine deletion because we do not have the full machine in the payload but only id and rack id is needed
-	if _, err := r.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, &metal.Machine{
-		ID:     payload.UUID,
-		RackID: payload.RackID,
-	}, ""); err != nil {
-		return fmt.Errorf("unable to set machine back into pxe boot vrf: %w", err)
-	}
-
-	r.log.Debug("machine decommission triggered switch reconfiguration")
 
 	return nil
 }

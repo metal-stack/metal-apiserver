@@ -8,6 +8,7 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/google/go-cmp/cmp"
+	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
@@ -309,4 +310,56 @@ func Test_machineServiceServer_DeleteMachine(t *testing.T) {
 
 		})
 	}
+}
+
+func Test_MachineDecommissionHandleFn_SkipsReallocatedMachine(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	dc := test.NewDatacenter(t)
+	log := dc.GetTestStore().GetLogger()
+	defer dc.Close()
+
+	dc.Create(&sc.DatacenterWithAllocations)
+	defer dc.Cleanup()
+
+	var (
+		store      = dc.GetTestStore().Store
+		ds         = dc.GetTestStore().GetDatastore()
+		taskServer = admintask.New(admintask.Config{
+			Log:  log,
+			Repo: store,
+		})
+	)
+
+	m, err := ds.Machine().Get(ctx, sc.Machine1)
+	require.NoError(t, err)
+	require.NotNil(t, m.Allocation)
+
+	// a retried decommission task of a previous allocation, while the machine is already allocated again
+	payload, err := task.EncodePayload(&task.MachineDecommissionPayload{
+		UUID:           m.ID,
+		AllocationUUID: "previous-allocation",
+		Project:        m.Allocation.Project,
+		Partition:      m.PartitionID,
+		RackID:         m.RackID,
+	})
+	require.NoError(t, err)
+
+	err = store.MachineDecommissionHandleFn(ctx, asynq.NewTask(string(task.TypeMachineDecommission), payload))
+	require.NoError(t, err)
+
+	// the machine must not be rebooted
+	resp, err := taskServer.List(ctx, &adminv2.TaskServiceListRequest{})
+	require.NoError(t, err)
+	for _, info := range resp.Tasks {
+		require.NotEqual(t, string(task.TypeMachineBMCCommand), info.Type, "no bmc command must be issued for a re-allocated machine")
+	}
+
+	// and the new allocation stays untouched
+	got, err := ds.Machine().Get(ctx, sc.Machine1)
+	require.NoError(t, err)
+	require.NotNil(t, got.Allocation)
+	require.Equal(t, m.Allocation.UUID, got.Allocation.UUID)
 }
