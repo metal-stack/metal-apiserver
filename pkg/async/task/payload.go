@@ -127,8 +127,8 @@ type (
 	}
 
 	MachineProvisionNetwork struct {
-		*metal.Network
-		IPs []*metal.IP `json:"ips,omitempty"`
+		ID  string   `json:"id"`
+		IPs []string `json:"ips,omitempty"`
 	}
 )
 

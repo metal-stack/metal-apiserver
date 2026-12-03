@@ -400,17 +400,17 @@ func (r *machineRepository) convertAllocationNetworks(ctx context.Context, netwo
 		}
 
 		n := &task.MachineProvisionNetwork{
-			Network: network,
-			IPs:     nil,
+			ID:  network.ID,
+			IPs: nil,
 		}
 
 		for _, allocationIP := range networkSpec.Ips {
-			ip, err := r.s.ds.IP().Get(ctx, metal.CreateNamespacedIPAddress(network.Namespace, allocationIP))
+			_, err := r.s.ds.IP().Get(ctx, metal.CreateNamespacedIPAddress(network.Namespace, allocationIP))
 			if err != nil {
 				return nil, err
 			}
 
-			n.IPs = append(n.IPs, ip)
+			n.IPs = append(n.IPs, allocationIP)
 		}
 
 		specNetworks = append(specNetworks, n)
@@ -429,7 +429,7 @@ func (r *machineRepository) convertAllocationNetworks(ctx context.Context, netwo
 	}
 
 	specNetworks = append(specNetworks, &task.MachineProvisionNetwork{
-		Network: underlay,
+		ID: underlay.ID,
 	})
 
 	return specNetworks, nil

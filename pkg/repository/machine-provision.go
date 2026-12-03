@@ -34,10 +34,14 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 	fsl, err := r.FilesystemLayout().AdditionalMethods().get(ctx, payload.FSL)
 	if err != nil {
-		return fmt.Errorf("fsl %q disappeared during allocation, %w: %w", payload.FSL, asynq.SkipRetry, err)
+		if errorutil.IsNotFound(err) {
+			return fmt.Errorf("fsl %q disappeared during allocation, %w: %w", payload.FSL, asynq.SkipRetry, err)
+		}
+
+		return err
 	}
 
-	machine, err := r.findMachineCandidate(ctx, payload)
+	machine, err := r.UnscopedMachine().AdditionalMethods().findMachineCandidateTask(ctx, payload)
 	if err != nil {
 		return fmt.Errorf("unable to find machine candidate: %w", err)
 	}
@@ -62,11 +66,9 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 			return nil
 		}
 
-		// TODO: make idempotent
-
 		var err error
 
-		machineVPN, err = r.allocateMachineVPN(ctx, payload.Project)
+		machineVPN, err = r.UnscopedMachine().AdditionalMethods().allocateMachineVpnTask(ctx, payload.Project)
 		if err != nil {
 			return fmt.Errorf("unable to allocate machine vpn: %w", err)
 		}
@@ -77,7 +79,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	g.Go(func() error {
 		// the same unique ASN on all networks of this machine
 		// TODO: how to make this idempotent?
-		res, err := r.UnscopedMachine().AdditionalMethods().acquireASN(ctx)
+		res, err := r.UnscopedMachine().AdditionalMethods().acquireAsnTask(ctx)
 		if err != nil {
 			return fmt.Errorf("unable to acquire asn: %w", err)
 		}
@@ -93,7 +95,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 	for _, nwSpec := range payload.Networks {
 		g.Go(func() error {
-			nw, _, err := r.allocateMachineNetwork(ctx, machine.ID, payload.Project, payload.Name, nwSpec, asn)
+			nw, err := r.UnscopedMachine().AdditionalMethods().allocateMachineIPsTask(ctx, machine.ID, payload.Project, payload.Name, nwSpec, asn)
 			if err != nil {
 				return err
 			}
@@ -156,8 +158,8 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	return nil
 }
 
-func (r *Store) findMachineCandidate(ctx context.Context, spec *task.MachineProvisionPayload) (*metal.Machine, error) {
-	machine, err := r.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *task.MachineProvisionPayload) (*metal.Machine, error) {
+	machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
 		Preallocated: new(true),
 		Allocation: &apiv2.MachineAllocationQuery{
 			Uuid: &spec.AllocationUUID,
@@ -174,14 +176,14 @@ func (r *Store) findMachineCandidate(ctx context.Context, spec *task.MachineProv
 	// TODO: in general we must ensure after finding the machine candidate that it is not in decommissioning state and that the connected switches already unconfigured the machine ports to pxe boot vrf
 
 	if spec.UUID != nil {
-		machine, err := r.UnscopedMachine().AdditionalMethods().get(ctx, *spec.UUID)
+		machine, err := r.s.ds.Machine().Get(ctx, *spec.UUID)
 
 		machine.PreAllocated = true
 		machine.Allocation = &metal.MachineAllocation{
 			UUID: spec.AllocationUUID,
 		}
 
-		err = r.ds.Machine().Update(ctx, machine)
+		err = r.s.ds.Machine().Update(ctx, machine)
 		if err != nil {
 			return nil, fmt.Errorf("unable to preallocate machine: %w", err)
 		}
@@ -192,18 +194,18 @@ func (r *Store) findMachineCandidate(ctx context.Context, spec *task.MachineProv
 	return r.findWaitingMachine(ctx, spec.AllocationUUID, spec.Partition, spec.Project, spec.Size, spec.PlacementLabels, metal.Role(spec.MachineRole))
 }
 
-func (r *Store) allocateMachineVPN(ctx context.Context, project string) (*metal.MachineVPN, error) {
-	if !r.UnscopedVPN().Enabled() {
+func (r *machineRepository) allocateMachineVpnTask(ctx context.Context, project string) (*metal.MachineVPN, error) {
+	if !r.s.UnscopedVPN().Enabled() {
 		return nil, nil
 	}
 
-	if _, err := r.VPN(project).CreateUser(ctx, project); err != nil {
+	if _, err := r.s.VPN(project).CreateUser(ctx, project); err != nil {
 		if !errorutil.IsConflict(err) {
 			return nil, fmt.Errorf("unable to create vpn user for project: %w", err)
 		}
 	}
 
-	key, err := r.VPN(project).CreateAuthKey(ctx, &adminv2.VPNServiceAuthKeyRequest{
+	key, err := r.s.VPN(project).CreateAuthKey(ctx, &adminv2.VPNServiceAuthKeyRequest{
 		Project:   project,
 		Ephemeral: false,
 		Expires:   durationpb.New(2 * time.Hour),
@@ -217,13 +219,13 @@ func (r *Store) allocateMachineVPN(ctx context.Context, project string) (*metal.
 	}, nil
 }
 
-func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partition, project, size string, placementLabels map[string]string, role metal.Role) (*metal.Machine, error) {
-	if err := r.ds.Lock(ctx, partition, generic.NewLockOptExpirationTimeout(10*time.Second)); err != nil {
+func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUUID, partition, project, size string, placementLabels map[string]string, role metal.Role) (*metal.Machine, error) {
+	if err := r.s.ds.Lock(ctx, partition, generic.NewLockOptExpirationTimeout(10*time.Second)); err != nil {
 		return nil, fmt.Errorf("too many parallel machine allocations taking place, try again later:%w", err)
 	}
-	defer r.ds.Unlock(ctx, partition)
+	defer r.s.ds.Unlock(ctx, partition)
 
-	candidates, err := r.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+	candidates, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
 		Partition:    &partition,
 		Size:         &size,
 		State:        apiv2.MachineState_MACHINE_STATE_AVAILABLE.Enum(), // Machines which are locked or tainted are not considered
@@ -240,7 +242,7 @@ func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partitio
 
 	// TODO check with a waiting and crashing metal-hammer if the machine does not stay in waiting for longer
 	// If this is the case we can remove the whole provisioningEvent fetching and evaluating
-	ecs, err := r.ds.Event().List(ctx, nil)
+	ecs, err := r.s.ds.Event().List(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +255,7 @@ func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partitio
 	for _, m := range candidates {
 		ec, ok := ecMap[m.ID]
 		if !ok {
-			r.log.Error("cannot find machine provisioning event container", "machine", m, "error", err)
+			r.s.log.Error("cannot find machine provisioning event container", "machine", m, "error", err)
 			// fall through, so the rest of the machines is getting evaluated
 			continue
 		}
@@ -274,7 +276,7 @@ func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partitio
 		allocationType = apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_FIREWALL.Enum()
 	}
 
-	projectMachines, err := r.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+	projectMachines, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
 		Partition: &partition,
 		Size:      &size,
 		Allocation: &apiv2.MachineAllocationQuery{
@@ -286,7 +288,7 @@ func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partitio
 		return nil, err
 	}
 
-	if err := r.UnscopedSizeReservation().AdditionalMethods().check(ctx, candidates, partition, project, size); err != nil {
+	if err := r.s.UnscopedSizeReservation().AdditionalMethods().check(ctx, candidates, partition, project, size); err != nil {
 		return nil, errorutil.NewResourceExhausted(err)
 	}
 
@@ -307,7 +309,7 @@ func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partitio
 		UUID: allocationUUID,
 	}
 
-	err = r.ds.Machine().Update(ctx, machine)
+	err = r.s.ds.Machine().Update(ctx, machine)
 	if err != nil {
 		return nil, fmt.Errorf("unable to preallocate machine: %w", err)
 	}
@@ -315,72 +317,114 @@ func (r *Store) findWaitingMachine(ctx context.Context, allocationUUID, partitio
 	return machine, nil
 }
 
-func (r *Store) allocateMachineNetwork(ctx context.Context, machineUUID, project, name string, spec *task.MachineProvisionNetwork, asn uint32) (*metal.MachineNetwork, []*metal.IP, error) {
-	// TODO: make idempotent
-
+func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineUUID, project, name string, spec *task.MachineProvisionNetwork, asn uint32) (*metal.MachineNetwork, error) {
 	var (
-		allocatedIPs []*metal.IP
+		machineIPs []*metal.IP
 	)
 
+	nw, err := r.s.UnscopedNetwork().AdditionalMethods().get(ctx, spec.ID)
+	if err != nil {
+		if !errorutil.IsNotFound(err) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the specified network %q was freed during machine allocation, %w: %w", spec.ID, asynq.SkipRetry, err)
+	}
+
+	if nw.ProjectID != "" && nw.ProjectID != project {
+		return nil, fmt.Errorf("the specified network %q was freed during machine allocation, %w: %w", spec.ID, asynq.SkipRetry, err)
+	}
+
 	if len(spec.IPs) == 0 {
-		for _, af := range spec.Prefixes.AddressFamilies() {
-			apiaf, err := metal.FromAddressFamily(af)
-			if err != nil {
-				return nil, nil, err
-			}
+		ips, err := r.s.UnscopedIP().AdditionalMethods().list(ctx, &apiv2.IPQuery{
+			Network: &spec.ID,
+			Project: &project,
+			Machine: &machineUUID,
+			Type:    apiv2.IPType_IP_TYPE_EPHEMERAL.Enum(),
+		})
+		if err != nil {
+			return nil, err
+		}
 
-			ip, err := r.IP(project).AdditionalMethods().create(ctx, &apiv2.IPServiceCreateRequest{
-				Network:       spec.ID,
-				Project:       project,
-				Name:          &name,
-				Description:   new("autoassigned"),
-				Type:          apiv2.IPType_IP_TYPE_EPHEMERAL.Enum(),
-				AddressFamily: apiaf,
-				Machine:       &machineUUID,
-			})
-			if err != nil {
-				return nil, nil, err
-			}
+		if len(ips) == 0 {
+			for _, af := range nw.Prefixes.AddressFamilies() {
+				apiaf, err := metal.FromAddressFamily(af)
+				if err != nil {
+					return nil, err
+				}
 
-			allocatedIPs = append(allocatedIPs, ip)
+				ip, err := r.s.UnscopedIP().AdditionalMethods().create(ctx, &apiv2.IPServiceCreateRequest{
+					Network:       spec.ID,
+					Project:       project,
+					Name:          &name,
+					Description:   new("autoassigned"),
+					Type:          apiv2.IPType_IP_TYPE_EPHEMERAL.Enum(),
+					AddressFamily: apiaf,
+					Machine:       &machineUUID,
+				})
+				if err != nil {
+					return nil, err
+				}
+
+				machineIPs = append(machineIPs, ip)
+			}
+		} else {
+			// if only one was created, it is what it is
+			machineIPs = append(machineIPs, ips...)
 		}
 	}
 
-	for _, ip := range spec.IPs {
-		ip.AddMachineId(machineUUID)
-
-		err := r.ds.IP().Update(ctx, ip)
+	for _, ipAddress := range spec.IPs {
+		ip, err := r.s.ds.IP().Get(ctx, ipAddress)
 		if err != nil {
-			return nil, nil, err
+			if !errorutil.IsNotFound(err) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("the specified ip %q was freed during machine allocation, %w: %w", ipAddress, asynq.SkipRetry, err)
 		}
 
-		allocatedIPs = append(allocatedIPs, ip)
+		if ip.ProjectID != project {
+			return nil, fmt.Errorf("the specified ip %q was freed during machine allocation, %w: %w", ipAddress, asynq.SkipRetry, err)
+		}
+
+		if ip.HasMachineId(machineUUID) {
+			machineIPs = append(machineIPs, ip)
+			continue
+		}
+
+		ip.AddMachineId(machineUUID)
+
+		err = r.s.ds.IP().Update(ctx, ip)
+		if err != nil {
+			return nil, err
+		}
+
+		machineIPs = append(machineIPs, ip)
 	}
 
 	return &metal.MachineNetwork{
 		NetworkID: spec.ID,
-		Prefixes:  spec.Prefixes.String(),
+		Prefixes:  nw.Prefixes.String(),
 		IPs: func() (res []string) {
-			for _, ip := range allocatedIPs {
+			for _, ip := range machineIPs {
 				res = append(res, ip.IPAddress)
 			}
 			return
 		}(),
-		DestinationPrefixes: spec.DestinationPrefixes.String(),
+		DestinationPrefixes: nw.DestinationPrefixes.String(),
 		// FIXME: this is set to make the old metal-api able to figure out the vrf,
 		// can be removed once metal-api is no longer used for machine creation
-		Private:     metal.IsChildNetwork(spec.NetworkType),
-		Vrf:         spec.Vrf,
+		Private:     metal.IsChildNetwork(nw.NetworkType),
+		Vrf:         nw.Vrf,
 		ASN:         asn,
-		ProjectID:   spec.ProjectID,
-		NetworkType: spec.NetworkType,
-		NATType:     spec.NATType,
+		ProjectID:   nw.ProjectID,
+		NetworkType: nw.NetworkType,
+		NATType:     nw.NATType,
 		// We do not carry over these old parameters
 		// PrivatePrimary: false,
 		// Nat:            false,
 		// Underlay:       false,
 		// Shared:         false,
-	}, allocatedIPs, nil
+	}, nil
 }
 
 // FIXME review machine and allocation labels
