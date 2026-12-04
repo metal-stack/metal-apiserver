@@ -312,7 +312,7 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 
 	neighs := lo.Uniq(lo.Flatten(
 		lo.Map(m.Hardware.Nics, func(nic *apiv2.MachineNic, _ int) []string {
-			return lo.Map(nic.Neighbors, func(neigh *apiv2.MachineNic, _ int) string {
+			return lo.Map(nic.Neighbors, func(neigh *apiv2.NeighborNic, _ int) string {
 				return neigh.Hostname
 			})
 		}),
@@ -367,7 +367,7 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		for _, neigh := range n.Neighbors {
 			newNic.Neighbors = append(newNic.Neighbors, metal.Nic{
 				Name:       neigh.Name,
-				Identifier: neigh.Identifier,
+				Identifier: pointer.SafeDeref(neigh.Identifier),
 				Hostname:   neigh.Hostname,
 			})
 		}
@@ -1431,7 +1431,6 @@ func toMetalNic(switchNic *apiv2.SwitchNic, hostname string) (*metal.Nic, error)
 		Name:         switchNic.Name,
 		Hostname:     hostname,
 		Identifier:   switchNic.Identifier,
-		MacAddress:   pointer.SafeDeref(switchNic.Mac), // nolint:staticcheck
 		Vrf:          pointer.SafeDeref(switchNic.Vrf),
 		State:        nicState,
 		BGPPortState: bgpPortState,
