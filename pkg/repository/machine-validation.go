@@ -45,6 +45,11 @@ func (r *machineRepository) validateCreate(ctx context.Context, req *apiv2.Machi
 			return fmt.Errorf("when machine id is given, a size must not be specified")
 		}
 
+		err = r.checkVrfUnconfiguredOnConnectedSwitches(ctx, *req.Uuid)
+		if err != nil {
+			return err
+		}
+
 		m, err := r.s.ds.Machine().Get(ctx, *req.Uuid)
 		if err != nil {
 			return err
@@ -66,6 +71,7 @@ func (r *machineRepository) validateCreate(ctx context.Context, req *apiv2.Machi
 		machine = m
 		partitionId = m.PartitionID
 		sizeId = m.SizeID
+
 	}
 
 	if _, err := r.s.ds.Partition().Get(ctx, partitionId); err != nil {

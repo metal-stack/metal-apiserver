@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -172,8 +173,6 @@ func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *
 		return nil, err
 	}
 
-	// TODO: in general we must ensure after finding the machine candidate that it is not in decommissioning state and that the connected switches already unconfigured the machine ports to pxe boot vrf
-
 	if spec.UUID != nil {
 		machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
 			Uuid:    spec.UUID,
@@ -308,6 +307,11 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 		return nil, err
 	}
 
+	err = r.checkVrfUnconfiguredOnConnectedSwitches(ctx, desiredMachine.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	machine := desiredMachine
 	machine.PreAllocated = true
 	machine.Allocation = &metal.MachineAllocation{
@@ -320,6 +324,54 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 	}
 
 	return machine, nil
+}
+
+// checkVrfUnconfiguredOnConnectedSwitches returns an error when a machine is
+// connected to a tenant VRF on its connected switches.
+//
+// this problem can for example happen if metal-core is not running on one switch).
+// if we do not check it the machine can end up in the wrong tenant VRF.
+func (r *machineRepository) checkVrfUnconfiguredOnConnectedSwitches(ctx context.Context, machineID string) error {
+	sws, err := r.s.Switch().AdditionalMethods().list(ctx, &apiv2.SwitchQuery{
+		ConnectedMachineId: &machineID,
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, sw := range sws {
+		if err := checkVrfUnconfiguredOnSwitch(sw, machineID); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkVrfUnconfiguredOnSwitch(sw *metal.Switch, machineID string) error {
+	conns, ok := sw.MachineConnections[machineID]
+	if !ok {
+		return fmt.Errorf("machine candidate %q is not connected to switch %q, aborting", machineID, sw.ID)
+	}
+
+	if len(conns) == 0 {
+		return fmt.Errorf("machine candidate %q has no connections on switch %q, aborting", machineID, sw.ID)
+	}
+
+	for _, conn := range conns {
+		idx := slices.IndexFunc(sw.Nics, func(nic metal.Nic) bool {
+			return nic.Identifier == conn.Nic.Identifier
+		})
+		if idx < 0 {
+			return fmt.Errorf("machine candidate %q has no nic on switch %q, aborting", machineID, sw.ID)
+		}
+
+		if sw.Nics[idx].Vrf != "" {
+			return fmt.Errorf("machine candidate %q is still connected to another tenant vrf on switch %q, aborting", machineID, sw.ID)
+		}
+	}
+
+	return nil
 }
 
 func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineUUID, project, name string, spec *task.MachineProvisionNetwork, asn uint32) (*metal.MachineNetwork, error) {
