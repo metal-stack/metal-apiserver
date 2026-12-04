@@ -19,6 +19,9 @@ const (
 	defaultTaskRetention         = 14 * 24 * time.Hour // only with retention a task will be stored after task failure
 	defaultTaskWatchTimeout      = 10 * time.Second
 	defaultTaskWatchPollInterval = 100 * time.Millisecond
+
+	// unfortunately, this is internal in asynq
+	defaultQueueName = "default"
 )
 
 var (
@@ -65,6 +68,42 @@ func (c *Client) DeleteTask(queue, id string) error {
 	return c.inspector.DeleteTask(queue, id)
 }
 
+// CancelTask attempts to cancel an active task.
+// if the task is not in a final state, it will be archived.
+// if the task is currently active, it sends a context cancellation and waits for the task to complete (independent of the outcome).
+func (c *Client) CancelTask(ctx context.Context, queue, id string) error {
+	info, err := c.GetTaskInfo(queue, id)
+	if err != nil {
+		return fmt.Errorf("unable to cancel task %q because info could not be retrieved: %w", id, err)
+	}
+
+	switch info.State {
+	case asynq.TaskStateActive:
+		err := c.inspector.CancelProcessing(id)
+		if err != nil {
+			return fmt.Errorf("unable to cancel task %q: %w", id, err)
+		}
+
+		if _, err := c.WatchForTaskCompletion(ctx, &WatchConfig{
+			Timeout: new(time.Duration(0)),
+		}, queue, id); err != nil {
+			return fmt.Errorf("task %q did not go into completion state, please retry again later", id)
+		}
+
+		return nil
+	case asynq.TaskStateArchived, asynq.TaskStateCompleted:
+		return nil
+	case asynq.TaskStatePending, asynq.TaskStateScheduled, asynq.TaskStateRetry:
+		if err := c.inspector.ArchiveTask(queue, id); err != nil {
+			return fmt.Errorf("unable to move task %q from state %s into archived state: %w", id, info.State.String(), err)
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("unable to cancel task %q in state %s", id, info.State.String())
+	}
+}
+
 func (c *Client) Ping() error {
 	return c.client.Ping()
 }
@@ -80,12 +119,18 @@ type WatchConfig struct {
 }
 
 func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, queue, id string) (*asynq.TaskInfo, error) {
+	// a task is put to archive if it failed and will not be retried, to completed if it succeeds successfully
+	return c.watchForTaskCompletion(ctx, cfg, queue, id, asynq.TaskStateArchived, asynq.TaskStateCompleted)
+}
+
+func (c *Client) WatchForTaskSuccess(ctx context.Context, cfg *WatchConfig, queue, id string) (*asynq.TaskInfo, error) {
+	return c.watchForTaskCompletion(ctx, cfg, queue, id, asynq.TaskStateCompleted)
+}
+
+func (c *Client) watchForTaskCompletion(ctx context.Context, cfg *WatchConfig, queue, id string, finalStates ...asynq.TaskState) (*asynq.TaskInfo, error) {
 	var (
 		timeout  = defaultTaskWatchTimeout
 		interval = defaultTaskWatchPollInterval
-
-		// a task is put to archive if it failed and will not be retried, to completed if it succeeds successfully
-		finalStates = []asynq.TaskState{asynq.TaskStateArchived, asynq.TaskStateCompleted}
 
 		// this is just for nicer error messages
 		finalStatesString = func() string {
@@ -144,6 +189,29 @@ func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, q
 			return nil, fmt.Errorf("context cancelled before the task %q was even received once", id)
 		}
 	}
+}
+
+func (c *Client) ListActiveTasks(queue *string, taskType TaskType) ([]*asynq.TaskInfo, error) {
+	if queue == nil {
+		queue = new(defaultQueueName)
+	}
+
+	infos, err := listAll(*queue, c.inspector.ListActiveTasks)
+	if err != nil {
+		return nil, fmt.Errorf("unable to list active tasks: %w", err)
+	}
+
+	var res []*asynq.TaskInfo
+
+	for _, info := range infos {
+		if info.Type != string(taskType) {
+			continue
+		}
+
+		res = append(res, info)
+	}
+
+	return res, nil
 }
 
 func (c *Client) List(queue *string) ([]*asynq.TaskInfo, error) {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
@@ -14,6 +15,10 @@ func NewServer(log *slog.Logger, store *repository.Store, redis *redis.Client) (
 		redis,
 		asynq.Config{
 			Concurrency: 10,
+			RetryDelayFunc: func(n int, e error, t *asynq.Task) time.Duration {
+				return 1 * time.Second
+			},
+			DelayedTaskCheckInterval: 200 * time.Millisecond,
 			// Optionally specify multiple queues with different priority.
 			// Queues: map[string]int{
 			// 	"critical": 6,
@@ -28,6 +33,7 @@ func NewServer(log *slog.Logger, store *repository.Store, redis *redis.Client) (
 	mux := asynq.NewServeMux()
 	mux.HandleFunc(string(task.TypeIpDelete), store.IpDeleteHandleFn)
 	mux.HandleFunc(string(task.TypeNetworkDelete), store.NetworkDeleteHandleFn)
+	mux.HandleFunc(string(task.TypeMachineProvision), store.MachineProvisionHandleFn)
 	mux.HandleFunc(string(task.TypeMachineDelete), store.MachineDeleteHandleFn)
 	mux.HandleFunc(string(task.TypeMachineDecommission), store.MachineDecommissionHandleFn)
 	mux.HandleFunc(string(task.TypeMachineBMCCommand), store.MachineBMCCommandHandleFn)

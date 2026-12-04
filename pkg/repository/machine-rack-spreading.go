@@ -1,25 +1,25 @@
 package repository
 
 import (
-	"errors"
 	"math"
 	"math/rand/v2"
 	"slices"
 
+	"github.com/metal-stack/api/go/errorutil"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 )
 
-func (r *machineRepository) selectMachine(allMachines, projectMachines []*metal.Machine, tags []string) (*metal.Machine, error) {
-	spreadCandidates := r.spreadAcrossRacks(allMachines, projectMachines, tags)
+func selectSpreadMachine(allMachines, projectMachines []*metal.Machine, tags []string) (*metal.Machine, error) {
+	spreadCandidates := spreadAcrossRacks(allMachines, projectMachines, tags)
 	if len(spreadCandidates) == 0 {
-		return nil, errors.New("no machine available")
+		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
 	machine := spreadCandidates[randomIndex(len(spreadCandidates))]
 	return machine, nil
 }
 
-func (r *machineRepository) spreadAcrossRacks(allMachines, projectMachines []*metal.Machine, tags []string) []*metal.Machine {
+func spreadAcrossRacks(allMachines, projectMachines []*metal.Machine, tags []string) []*metal.Machine {
 	var (
 		allRacks = groupByRack(allMachines)
 
