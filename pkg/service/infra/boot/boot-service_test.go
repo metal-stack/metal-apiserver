@@ -443,8 +443,8 @@ func Test_bootServiceServer_Register(t *testing.T) {
 			req: &infrav2.BootServiceRegisterRequest{
 				Uuid: m99,
 				Hardware: &apiv2.MachineHardware{Nics: []*apiv2.MachineNic{
-					{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet0", Mac: "00:00:00:00:00:03", Identifier: "Eth1/1", Hostname: "sw1"}}},
-					{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet0", Mac: "00:00:00:00:00:04", Identifier: "Eth1/1", Hostname: "sw2"}}},
+					{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet0", Identifier: new("Eth1/1"), Hostname: "sw1"}}},
+					{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet0", Identifier: new("Eth1/1"), Hostname: "sw2"}}},
 				}},
 				Bios:      &apiv2.MachineBios{},
 				Partition: partition1,
@@ -457,8 +457,8 @@ func Test_bootServiceServer_Register(t *testing.T) {
 				Size: &apiv2.Size{Id: "unknown", Name: new("unknown")},
 				Hardware: &apiv2.MachineHardware{
 					Nics: []*apiv2.MachineNic{
-						{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet0", Mac: "00:00:00:00:00:03", Identifier: "Eth1/1", Hostname: "sw1"}}},
-						{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet0", Mac: "00:00:00:00:00:04", Identifier: "Eth1/1", Hostname: "sw2"}}},
+						{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet0", Identifier: new("Eth1/1"), Hostname: "sw1"}}},
+						{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet0", Identifier: new("Eth1/1"), Hostname: "sw2"}}},
 					},
 				},
 				Partition: &apiv2.Partition{
@@ -555,8 +555,8 @@ func Test_bootServiceServer_Register(t *testing.T) {
 					Cpus:   []*apiv2.MetalCPU{{Cores: 4}},
 					Disks:  []*apiv2.MachineBlockDevice{{Name: "/dev/sda", Size: 1024}},
 					Nics: []*apiv2.MachineNic{
-						{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet1", Mac: "00:00:00:00:00:03", Identifier: "Eth1/2", Hostname: "sw1"}}},
-						{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet1", Mac: "00:00:00:00:00:04", Identifier: "Eth1/2", Hostname: "sw2"}}},
+						{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: new("Eth1/2"), Hostname: "sw1"}}},
+						{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: new("Eth1/2"), Hostname: "sw2"}}},
 					},
 				},
 				Bios: &apiv2.MachineBios{Version: "v1.0.1", Vendor: "SMC"},
@@ -592,8 +592,8 @@ func Test_bootServiceServer_Register(t *testing.T) {
 					Cpus:   []*apiv2.MetalCPU{{Cores: 4}},
 					Disks:  []*apiv2.MachineBlockDevice{{Name: "/dev/sda", Size: 1024}},
 					Nics: []*apiv2.MachineNic{
-						{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet1", Mac: "00:00:00:00:00:03", Identifier: "Eth1/2", Hostname: "sw1"}}},
-						{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.MachineNic{{Name: "Ethernet1", Mac: "00:00:00:00:00:04", Identifier: "Eth1/2", Hostname: "sw2"}}},
+						{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: new("Eth1/2"), Hostname: "sw1"}}},
+						{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: new("Eth1/2"), Hostname: "sw2"}}},
 					},
 				},
 				Partition: &apiv2.Partition{
