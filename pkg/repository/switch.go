@@ -312,7 +312,7 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 
 	neighs := lo.Uniq(lo.Flatten(
 		lo.Map(m.Hardware.Nics, func(nic *apiv2.MachineNic, _ int) []string {
-			return lo.Map(nic.Neighbors, func(neigh *apiv2.MachineNic, _ int) string {
+			return lo.Map(nic.Neighbors, func(neigh *apiv2.NeighborNic, _ int) string {
 				return neigh.Hostname
 			})
 		}),
@@ -1121,7 +1121,6 @@ func (r *switchRepository) convertToSwitchNics(sw *metal.Switch, l *switchLookup
 		switchNics = append(switchNics, &apiv2.SwitchNic{
 			Name:       nic.Name,
 			Identifier: identifier,
-			Mac:        pointer.PointerOrNil(nic.MacAddress), // nolint:staticcheck
 			Vrf:        pointer.PointerOrNil(nic.Vrf),
 			State: &apiv2.NicState{
 				Desired: desiredStatus,
@@ -1431,7 +1430,6 @@ func toMetalNic(switchNic *apiv2.SwitchNic, hostname string) (*metal.Nic, error)
 		Name:         switchNic.Name,
 		Hostname:     hostname,
 		Identifier:   switchNic.Identifier,
-		MacAddress:   pointer.SafeDeref(switchNic.Mac), // nolint:staticcheck
 		Vrf:          pointer.SafeDeref(switchNic.Vrf),
 		State:        nicState,
 		BGPPortState: bgpPortState,
@@ -1641,14 +1639,14 @@ func (r *switchRepository) adjustMachineConnections(ctx context.Context, oldConn
 	return nil
 }
 
-func adjustMachineNics(nics metal.Nics, connections metal.Connections, nicMap metal.NicMap) (metal.Nics, error) {
+func adjustMachineNics(machineNics metal.Nics, connections metal.Connections, nicMap metal.NicMap) (metal.Nics, error) {
 	var newNics metal.Nics
 
-	for _, nic := range nics {
+	for _, nic := range machineNics {
 		var newNeighbors metal.Nics
 
 		for _, neigh := range nic.Neighbors {
-			if nicInConnections(neigh.Name, neigh.MacAddress, connections) {
+			if nicInConnections(neigh.Name, neigh.Hostname, connections) {
 				n, ok := nicMap[neigh.Name]
 				if !ok {
 					return nil, fmt.Errorf("unable to find corresponding new neighbor nic for %s", neigh.Name)
@@ -1666,9 +1664,9 @@ func adjustMachineNics(nics metal.Nics, connections metal.Connections, nicMap me
 	return newNics, nil
 }
 
-func nicInConnections(name string, mac string, connections metal.Connections) bool {
+func nicInConnections(name string, hostname string, connections metal.Connections) bool {
 	for _, con := range connections {
-		if con.Nic.Name == name && con.Nic.MacAddress == mac {
+		if con.Nic.Name == name && con.Nic.Hostname == hostname {
 			return true
 		}
 	}

@@ -547,11 +547,10 @@ func (r *machineRepository) convertMachine(m *metal.Machine, l *machineLookup) (
 	}
 
 	for _, nic := range m.Hardware.Nics {
-		var neighs []*apiv2.MachineNic
+		var neighs []*apiv2.NeighborNic
 		for _, neigh := range nic.Neighbors {
-			neighs = append(neighs, &apiv2.MachineNic{
+			neighs = append(neighs, &apiv2.NeighborNic{
 				Hostname:   neigh.Hostname,
-				Mac:        string(neigh.MacAddress), //nolint:staticcheck
 				Name:       neigh.Name,
 				Identifier: neigh.Identifier,
 			})
@@ -931,14 +930,13 @@ func (r *machineRepository) Register(ctx context.Context, req *infrav2.BootServi
 		for _, neigh := range nic.Neighbors {
 			neighs = append(neighs, metal.Nic{
 				Name:       neigh.Name,
-				MacAddress: neigh.Mac, //nolint:staticcheck
 				Hostname:   neigh.Hostname,
 				Identifier: neigh.Identifier,
 			})
 		}
 		nics = append(nics, metal.Nic{
 			Name:       nic.Name,
-			MacAddress: nic.Mac, //nolint:staticcheck
+			MacAddress: nic.Mac,
 			Identifier: nic.Identifier,
 			Neighbors:  neighs,
 		})
