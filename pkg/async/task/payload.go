@@ -19,7 +19,6 @@ const (
 	TypeMachineBMCCommand            TaskType = "machine:bmc-command"
 	TypeMachineInstallationSucceeded TaskType = "machine:installation-succeeded"
 	TypeMachineRegister              TaskType = "machine:register"
-	TypeMachineProvision             TaskType = "machine:provision"
 )
 
 type (
