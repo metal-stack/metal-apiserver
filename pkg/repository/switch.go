@@ -1639,14 +1639,14 @@ func (r *switchRepository) adjustMachineConnections(ctx context.Context, oldConn
 	return nil
 }
 
-func adjustMachineNics(nics metal.Nics, connections metal.Connections, nicMap metal.NicMap) (metal.Nics, error) {
+func adjustMachineNics(machineNics metal.Nics, connections metal.Connections, nicMap metal.NicMap) (metal.Nics, error) {
 	var newNics metal.Nics
 
-	for _, nic := range nics {
+	for _, nic := range machineNics {
 		var newNeighbors metal.Nics
 
 		for _, neigh := range nic.Neighbors {
-			if nicInConnections(neigh.Name, neigh.MacAddress, connections) {
+			if nicInConnections(neigh.Name, neigh.Hostname, connections) {
 				n, ok := nicMap[neigh.Name]
 				if !ok {
 					return nil, fmt.Errorf("unable to find corresponding new neighbor nic for %s", neigh.Name)
@@ -1664,9 +1664,9 @@ func adjustMachineNics(nics metal.Nics, connections metal.Connections, nicMap me
 	return newNics, nil
 }
 
-func nicInConnections(name string, mac string, connections metal.Connections) bool {
+func nicInConnections(name string, hostname string, connections metal.Connections) bool {
 	for _, con := range connections {
-		if con.Nic.Name == name && con.Nic.MacAddress == mac {
+		if con.Nic.Name == name && con.Nic.Hostname == hostname {
 			return true
 		}
 	}
