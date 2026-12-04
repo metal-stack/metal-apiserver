@@ -89,8 +89,8 @@ func (r *redisStore) List(ctx context.Context, userid string) ([]*apiv2.Token, e
 		iter = r.client.Scan(ctx, 0, match(userid), 0).Iterator()
 	)
 
-	for iter.Next(ctx) {
-		encoded, err := r.client.Get(ctx, iter.Val()).Result()
+	for key := range iter.Vals(ctx) {
+		encoded, err := r.client.Get(ctx, key).Result()
 		if err != nil {
 			return nil, errorutil.Internal("unable to get token: %w", err)
 		}
@@ -116,8 +116,8 @@ func (r *redisStore) AdminList(ctx context.Context) ([]*apiv2.Token, error) {
 		iter = r.client.Scan(ctx, 0, prefix+"*", 0).Iterator()
 	)
 
-	for iter.Next(ctx) {
-		encoded, err := r.client.Get(ctx, iter.Val()).Result()
+	for key := range iter.Vals(ctx) {
+		encoded, err := r.client.Get(ctx, key).Result()
 		if err != nil {
 			return nil, errorutil.Internal("unable to get token: %w", err)
 		}

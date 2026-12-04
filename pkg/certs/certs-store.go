@@ -162,8 +162,8 @@ func (r *redisStore) PublicKeys(ctx context.Context) (jwk.Set, string, error) {
 		iter = r.client.Scan(ctx, 0, matchPublic(), 0).Iterator()
 	)
 
-	for iter.Next(ctx) {
-		pemEncoded, err := r.client.Get(ctx, iter.Val()).Result()
+	for key := range iter.Vals(ctx) {
+		pemEncoded, err := r.client.Get(ctx, key).Result()
 		if err != nil {
 			return nil, "", err
 		}
