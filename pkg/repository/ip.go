@@ -183,10 +183,10 @@ func (r *ipRepository) delete(ctx context.Context, e *metal.IP) (*deleteInfo, er
 
 	r.s.log.Info("ip delete enqueued", "info", info)
 
-	if _, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+	if _, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{
 		Timeout: new(3 * time.Second),
 	}, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+		return nil, err
 	}
 
 	return &deleteInfo{

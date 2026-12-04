@@ -53,8 +53,8 @@ func (r *networkRepository) delete(ctx context.Context, nw *metal.Network) (*del
 
 	r.s.log.Info("network delete enqueued", "info", info)
 
-	if _, err = r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err = r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return &deleteInfo{
