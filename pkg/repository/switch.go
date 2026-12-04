@@ -367,7 +367,7 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		for _, neigh := range n.Neighbors {
 			newNic.Neighbors = append(newNic.Neighbors, metal.Nic{
 				Name:       neigh.Name,
-				Identifier: pointer.SafeDeref(neigh.Identifier),
+				Identifier: neigh.Identifier,
 				Hostname:   neigh.Hostname,
 			})
 		}

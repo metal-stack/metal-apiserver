@@ -659,7 +659,6 @@ func TestToMetalNics(t *testing.T) {
 			},
 			want: metal.Nics{
 				{
-					MacAddress: "11:11:11:11:11:11",
 					Name:       "Ethernet0",
 					Identifier: "Eth1/1",
 					State: &metal.NicState{
@@ -668,7 +667,6 @@ func TestToMetalNics(t *testing.T) {
 					},
 				},
 				{
-					MacAddress: "22:22:22:22:22:22",
 					Name:       "Ethernet1",
 					Identifier: "Eth1/2",
 					Vrf:        "Vrf100",

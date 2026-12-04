@@ -552,7 +552,7 @@ func (r *machineRepository) convertMachine(m *metal.Machine, l *machineLookup) (
 			neighs = append(neighs, &apiv2.NeighborNic{
 				Hostname:   neigh.Hostname,
 				Name:       neigh.Name,
-				Identifier: &neigh.Identifier,
+				Identifier: neigh.Identifier,
 			})
 		}
 		nics = append(nics, &apiv2.MachineNic{
@@ -931,7 +931,7 @@ func (r *machineRepository) Register(ctx context.Context, req *infrav2.BootServi
 			neighs = append(neighs, metal.Nic{
 				Name:       neigh.Name,
 				Hostname:   neigh.Hostname,
-				Identifier: pointer.SafeDeref(neigh.Identifier),
+				Identifier: neigh.Identifier,
 			})
 		}
 		nics = append(nics, metal.Nic{

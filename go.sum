@@ -374,8 +374,8 @@ github.com/mdlayher/sdnotify v1.0.0 h1:Ma9XeLVN/l0qpyx1tNeMSeTjCPH6NtuD6/N9XdTlQ
 github.com/mdlayher/sdnotify v1.0.0/go.mod h1:HQUmpM4XgYkhDLtd+Uad8ZFK1T9D5+pNxnXQjCeJlGE=
 github.com/mdlayher/socket v0.8.0 h1:1lIVvHAs3sT623kPkPDa+I0nLVusskwnpWzp6ZUcNyc=
 github.com/mdlayher/socket v0.8.0/go.mod h1:EhNb63aXqexVoTJDblxvDOSuIGIJinC4H5ZktnaJ6Rk=
-github.com/metal-stack/api v0.11.1-0.20261202143041-79456e3d0959 h1:ruk45/00x8odHprLgt7Ly7SZyqs5iXlUAsu6iO9NDaM=
-github.com/metal-stack/api v0.11.1-0.20261202143041-79456e3d0959/go.mod h1:y7WL2dHLInBiZRKhHzkzu+HwGemOQhv4UD646SLI0mo=
+github.com/metal-stack/api v0.11.1-0.20261204131730-2843fe04a410 h1:dTvhnOuYbrCUU+e5UzCnYRsZybaOHjAqNtLN5WhJtGc=
+github.com/metal-stack/api v0.11.1-0.20261204131730-2843fe04a410/go.mod h1:y7WL2dHLInBiZRKhHzkzu+HwGemOQhv4UD646SLI0mo=
 github.com/metal-stack/go-ipam v1.17.0 h1:2UqxMpI5cmHFQm5Z/VONw/okob4UPGr36VCNGHPIfgA=
 github.com/metal-stack/go-ipam v1.17.0/go.mod h1:s9DowwGAKmU01H7NwKvm3Fq5w+CELDcdyk0Z3hveUNk=
 github.com/metal-stack/goth v0.1.0 h1:sdadAH9QG+xAjLNKAJq8+esfXct6icTs58juoR4BKrQ=

@@ -233,8 +233,8 @@ func createMachine(t *testing.T, apiClient client.Client, allocationType apiv2.M
 				},
 			},
 			Nics: []*apiv2.MachineNic{
-				{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: new("Eth1/2"), Hostname: "sw1"}}},
-				{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: new("Eth1/2"), Hostname: "sw2"}}},
+				{Name: "lan0", Mac: "00:00:00:00:00:01", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: "Eth1/2", Hostname: "sw1"}}},
+				{Name: "lan1", Mac: "00:00:00:00:00:02", Neighbors: []*apiv2.NeighborNic{{Name: "Ethernet1", Identifier: "Eth1/2", Hostname: "sw2"}}},
 			},
 		},
 		Bios:      &apiv2.MachineBios{Version: "1.0"},

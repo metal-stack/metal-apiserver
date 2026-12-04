@@ -910,7 +910,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack01Switch1,
 									},
 								},
@@ -920,7 +920,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack02Switch2,
 									},
 								},
@@ -946,7 +946,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet1"),
+										Identifier: "Ethernet1",
 										Hostname:   sc.P01Rack01Switch1,
 									},
 								},
@@ -956,7 +956,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
-										Identifier: new("Ethernet1"),
+										Identifier: "Ethernet1",
 										Hostname:   sc.P01Rack01Switch1,
 									},
 								},
@@ -966,7 +966,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack01Switch2,
 									},
 								},
@@ -992,7 +992,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "swp1s1",
-										Identifier: new("swp1s1"),
+										Identifier: "swp1s1",
 										Hostname:   sc.P01Rack02Switch1,
 									},
 								},
@@ -1002,7 +1002,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack02Switch2,
 									},
 								},
@@ -1028,7 +1028,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "swp1s1",
-										Identifier: new("swp1s1"),
+										Identifier: "swp1s1",
 										Hostname:   sc.P01Rack02Switch1,
 									},
 								},
@@ -1038,7 +1038,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
-										Identifier: new("Ethernet1"),
+										Identifier: "Ethernet1",
 										Hostname:   sc.P01Rack02Switch2,
 									},
 								},
@@ -1064,7 +1064,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack01Switch1,
 									},
 								},
@@ -1074,7 +1074,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack01Switch2_1,
 									},
 								},
@@ -1100,7 +1100,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack01Switch1,
 									},
 								},
@@ -1110,7 +1110,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
-										Identifier: new("Ethernet0"),
+										Identifier: "Ethernet0",
 										Hostname:   sc.P01Rack01Switch2,
 									},
 								},
@@ -1136,7 +1136,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
-										Identifier: new("Ethernet1"),
+										Identifier: "Ethernet1",
 										Hostname:   sc.P01Rack01Switch1,
 									},
 								},
@@ -1146,7 +1146,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
-										Identifier: new("Ethernet1"),
+										Identifier: "Ethernet1",
 										Hostname:   sc.P01Rack01Switch2,
 									},
 								},
