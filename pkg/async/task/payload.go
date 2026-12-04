@@ -3,8 +3,12 @@ package task
 import (
 	"encoding/json"
 	"fmt"
+	"uuid"
 
 	"github.com/hibiken/asynq"
+	"github.com/metal-stack/api/go/enum"
+	"github.com/metal-stack/api/go/errorutil"
+	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 )
 
 const (
@@ -15,6 +19,7 @@ const (
 	TypeMachineBMCCommand            TaskType = "machine:bmc-command"
 	TypeMachineInstallationSucceeded TaskType = "machine:installation-succeeded"
 	TypeMachineRegister              TaskType = "machine:register"
+	TypeMachineProvision             TaskType = "machine:provision"
 )
 
 type (
@@ -87,8 +92,8 @@ type (
 		Error *string `json:"error,omitempty"`
 	}
 
-	MachineAllocationPayload struct {
-		// UUID of the machine which was allocated and trigger the machine installation
+	NotifyMetalHammerPayload struct {
+		// UUID of the machine which was allocated and trigger the machine installation by the metal-hammer
 		UUID string `json:"uuid,omitempty"`
 	}
 )
@@ -119,6 +124,20 @@ func (p *MachineInstallationSucceededPayload) Type() TaskType {
 
 func (p *MachineRegisterPayload) Type() TaskType {
 	return TypeMachineRegister
+}
+
+func NewBMCCommandPayload(machineUUID, partition string, command apiv2.MachineBMCCommand) (*MachineBMCCommandPayload, error) {
+	cmdString, err := enum.GetStringValue(command)
+	if err != nil {
+		return nil, errorutil.InvalidArgument("unknown command: %s", command)
+	}
+
+	return &MachineBMCCommandPayload{
+		UUID:      machineUUID,
+		Partition: partition,
+		Command:   *cmdString,
+		CommandID: machineUUID + ":machine-bmc-command:" + *cmdString + ":" + uuid.NewV7().String(),
+	}, nil
 }
 
 // EncodePayload can be used to encode a task payload using json marshal.

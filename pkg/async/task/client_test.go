@@ -5,8 +5,11 @@ import (
 	"log/slog"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/hibiken/asynq"
+	"github.com/metal-stack/api/go/errorutil"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -195,4 +198,38 @@ func TestClient_Informers(t *testing.T) {
 	require.Len(t, taskList, 1)
 	require.Equal(t, taskInfo.ID, taskList[0].ID)
 
+}
+
+func TestClient_WatchForTaskSuccess_TaskIsStillRunning(t *testing.T) {
+	var (
+		log = slog.Default()
+		r   = miniredis.RunT(t)
+		rc  = redis.NewClient(&redis.Options{Addr: r.Addr()})
+		c   = task.NewClient(log, rc)
+	)
+
+	info, err := c.NewTask(&task.IPDeletePayload{AllocationUUID: "a-uuid"})
+	require.NoError(t, err)
+
+	_, err = c.WatchForTaskSuccess(t.Context(), &task.WatchConfig{Timeout: new(300 * time.Millisecond)}, info.Queue, info.ID)
+	require.ErrorIs(t, err, task.ErrTaskIsStillRunning)
+	require.True(t, errorutil.IsCodeDeadlineExceeded(err))
+}
+
+func TestClient_WatchForTaskSuccess_TaskFailed(t *testing.T) {
+	var (
+		log       = slog.Default()
+		r         = miniredis.RunT(t)
+		rc        = redis.NewClient(&redis.Options{Addr: r.Addr()})
+		c         = task.NewClient(log, rc)
+		inspector = asynq.NewInspectorFromRedisClient(rc)
+	)
+
+	info, err := c.NewTask(&task.IPDeletePayload{AllocationUUID: "a-uuid"})
+	require.NoError(t, err)
+
+	require.NoError(t, inspector.ArchiveTask(info.Queue, info.ID))
+
+	_, err = c.WatchForTaskSuccess(t.Context(), &task.WatchConfig{Timeout: new(3 * time.Second)}, info.Queue, info.ID)
+	require.True(t, errorutil.IsInternal(err), "expected internal error, got: %v", err)
 }

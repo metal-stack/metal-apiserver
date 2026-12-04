@@ -75,7 +75,7 @@ func Test_Queue(t *testing.T) {
 
 			for _, m := range tt.machineIDs {
 				wg.Go(func() {
-					for mid := range queue.Wait[task.MachineAllocationPayload](ctx, log, client, m) {
+					for mid := range queue.Wait[task.NotifyMetalHammerPayload](ctx, log, client, m) {
 						t.Logf("waiter 1 got machineID: %s", mid)
 
 						resultChan <- mid.UUID
@@ -85,7 +85,7 @@ func Test_Queue(t *testing.T) {
 
 			for _, m := range tt.machineIDs {
 				wg.Go(func() {
-					for mid := range queue.Wait[task.MachineAllocationPayload](ctx, log, client, m) {
+					for mid := range queue.Wait[task.NotifyMetalHammerPayload](ctx, log, client, m) {
 						t.Logf("waiter 2 got machineID: %s", mid)
 
 						resultChan <- mid.UUID
@@ -94,7 +94,7 @@ func Test_Queue(t *testing.T) {
 			}
 
 			for _, m := range tt.machineIDs {
-				err := queue.Push(t.Context(), log, client, m, task.MachineAllocationPayload{UUID: m})
+				err := queue.Push(t.Context(), log, client, m, task.NotifyMetalHammerPayload{UUID: m})
 				require.NoError(t, err)
 			}
 
