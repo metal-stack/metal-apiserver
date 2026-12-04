@@ -872,7 +872,7 @@ func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.Machine
 		Project:                  alloc.Project,
 		RackID:                   m.RackID,
 		UUID:                     m.ID,
-	}, asynq.Timeout(30*time.Second))
+	})
 	if err != nil {
 		return nil, errorutil.NewInternal(err)
 	}
