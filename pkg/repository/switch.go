@@ -1121,7 +1121,6 @@ func (r *switchRepository) convertToSwitchNics(sw *metal.Switch, l *switchLookup
 		switchNics = append(switchNics, &apiv2.SwitchNic{
 			Name:       nic.Name,
 			Identifier: identifier,
-			Mac:        pointer.PointerOrNil(nic.MacAddress), // nolint:staticcheck
 			Vrf:        pointer.PointerOrNil(nic.Vrf),
 			State: &apiv2.NicState{
 				Desired: desiredStatus,
