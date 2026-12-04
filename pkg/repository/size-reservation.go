@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
@@ -176,15 +177,14 @@ func (r *sizeReservationRepository) sizeReservationFilters(filter generic.Entity
 }
 
 func (r *sizeReservationRepository) check(ctx context.Context, candidates []*metal.Machine, partition, project, size string) error {
-	r.s.log.Debug("check", "partition", partition, "project", project, "size", size)
-
 	reservations, err := r.list(ctx, &apiv2.SizeReservationQuery{
 		Partition: &partition,
 		Size:      &size,
 	})
 	if err != nil {
-		return err
+		return errorutil.Convert(err)
 	}
+
 	if len(reservations) == 0 {
 		r.s.log.Debug("check, no reservations")
 		return nil
@@ -195,24 +195,29 @@ func (r *sizeReservationRepository) check(ctx context.Context, candidates []*met
 		Size:      &size,
 	}))
 	if err != nil {
-		return err
+		return errorutil.Convert(err)
 	}
+
 	var (
 		machinesByProject = make(map[string][]*metal.Machine)
 	)
+
 	for _, m := range partitionMachines {
 		if m.Allocation == nil {
 			continue
 		}
+
 		machinesByProject[m.Allocation.Project] = append(machinesByProject[m.Allocation.Project], m)
 	}
 
 	r.s.log.Debug("check", "candidates", len(candidates), "project", project, "machinesbyproject", machinesByProject, "reservations", reservations)
+
 	ok := r.checkSizeReservations(candidates, project, machinesByProject, reservations)
 	if ok {
 		return nil
 	}
-	return fmt.Errorf("no machine available")
+
+	return errorutil.NewResourceExhausted(fmt.Errorf("no machine available"))
 }
 
 // checkSizeReservations returns true when an allocation is possible and

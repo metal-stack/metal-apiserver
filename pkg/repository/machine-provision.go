@@ -273,7 +273,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 	}
 
 	if len(available) == 0 {
-		return nil, errors.New("no machine available")
+		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
 	allocationType := apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_MACHINE.Enum()
@@ -294,7 +294,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 	}
 
 	if err := r.s.UnscopedSizeReservation().AdditionalMethods().check(ctx, candidates, partition, project, size); err != nil {
-		return nil, errorutil.NewResourceExhausted(err)
+		return nil, err
 	}
 
 	var placementTags []string
