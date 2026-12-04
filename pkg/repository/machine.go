@@ -396,6 +396,26 @@ func (r *machineRepository) delete(ctx context.Context, m *metal.Machine) (*dele
 		return nil, errorutil.FailedPrecondition("machines can only be deleted unscoped")
 	}
 
+	activeTasks, err := r.s.Task().ListActiveTasks(nil, task.TypeMachineProvision)
+	if err != nil {
+		return nil, errorutil.NewInternal(err)
+	}
+
+	for _, activeTask := range activeTasks {
+		payload, err := task.DecodePayload[*task.MachineProvisionPayload](activeTask.Payload)
+		if err != nil {
+			return nil, errorutil.Internal("unable to decode active task payload: %w", err)
+		}
+
+		if payload.AllocationUUID != m.Allocation.UUID {
+			continue
+		}
+
+		if err := r.s.Task().CancelTask(ctx, activeTask.Queue, activeTask.ID); err != nil {
+			return nil, errorutil.FailedPrecondition("unable to delete machine because it is still in provisioning state: %w", err)
+		}
+	}
+
 	info, err := r.s.task.NewTask(&task.MachineDeletePayload{
 		UUID: m.ID,
 	})
