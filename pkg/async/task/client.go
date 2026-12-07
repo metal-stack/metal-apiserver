@@ -209,7 +209,7 @@ func (c *Client) listQueueTasks(queue string) ([]*asynq.TaskInfo, error) {
 func listAll(queue string, callFn taskListFn) ([]*asynq.TaskInfo, error) {
 	var (
 		size = 1000
-		page = 0
+		page = 1
 		all  []*asynq.TaskInfo
 	)
 
