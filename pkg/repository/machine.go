@@ -33,6 +33,8 @@ import (
 
 const (
 	maxMachineEvents = 15
+	// as we have a write timeout of 60 seconds, we choose something lower
+	bmcCommandTimeout = 45 * time.Second
 )
 
 type (
@@ -178,7 +180,7 @@ func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServic
 
 	machine := result.machine
 
-	err = r.s.queue.PushMachineAllocation(ctx, machine.ID, task.MachineAllocationPayload{UUID: machine.Allocation.UUID})
+	err = r.s.queue.PushMetalHammerNotification(ctx, machine.ID, task.NotifyMetalHammerPayload{UUID: machine.Allocation.UUID})
 	if err != nil {
 		return nil, err
 	}
@@ -220,8 +222,8 @@ func (r *machineRepository) delete(ctx context.Context, m *metal.Machine) (*dele
 
 	r.s.log.Info("machine delete enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err := r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return &deleteInfo{
@@ -877,8 +879,8 @@ func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.Machine
 
 	r.s.log.Info("machine decommission enqueued, polling for completion", "info", info)
 
-	if _, err = r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err = r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	converted, err := r.convertToProto(ctx, m)
@@ -1059,8 +1061,8 @@ func (r *machineRepository) Register(ctx context.Context, req *infrav2.BootServi
 
 	r.s.log.Info("machine registration task enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err := r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return m, nil
@@ -1107,8 +1109,8 @@ func (r *machineRepository) InstallationSucceeded(ctx context.Context, req *infr
 
 	r.s.log.Info("machine installation succeed enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err := r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return m, nil
@@ -1429,19 +1431,9 @@ func RunSync(sync bool) machineBMCCommandOption {
 	}
 }
 
-func (r *machineRepository) MachineBMCCommand(ctx context.Context, machineUUID, partition string, command apiv2.MachineBMCCommand, opts ...machineBMCCommandOption) (string, error) {
-	cmdString, err := enum.GetStringValue(command)
-	if err != nil {
-		return "", errorutil.InvalidArgument("unknown command: %s", command)
-	}
-
-	// as we have a write timeout of 60 seconds, we choose something lower
-	const bmcCommandTimeout = 45 * time.Second
-
+func (r *machineRepository) MachineBMCCommandTask(ctx context.Context, machineUUID, partition string, command apiv2.MachineBMCCommand, opts ...machineBMCCommandOption) (string, error) {
 	var (
-		runSync   = true
-		cmd       = *cmdString
-		commandId = machineUUID + ":machine-bmc-command:" + cmd
+		runSync = true
 	)
 
 	for _, opt := range opts {
@@ -1453,13 +1445,15 @@ func (r *machineRepository) MachineBMCCommand(ctx context.Context, machineUUID, 
 		}
 	}
 
-	info, err := r.s.task.NewTask(&task.MachineBMCCommandPayload{
-		UUID:      machineUUID,
-		Partition: partition,
-		Command:   cmd,
-		CommandID: commandId,
-	},
+	payload, err := task.NewBMCCommandPayload(machineUUID, partition, command)
+	if err != nil {
+		return "", errorutil.NewInvalidArgument(err)
+	}
+
+	info, err := r.s.task.NewTask(
+		payload,
 		asynq.Timeout(bmcCommandTimeout),
+		asynq.Deadline(time.Now().Add(bmcCommandTimeout)),
 		asynq.MaxRetry(0),
 	)
 	if err != nil {
@@ -1469,11 +1463,11 @@ func (r *machineRepository) MachineBMCCommand(ctx context.Context, machineUUID, 
 	r.s.log.Info("machine bmc command enqueued", "info", info)
 
 	if runSync {
-		if _, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+		if _, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{
 			Timeout:  new(bmcCommandTimeout),
 			Interval: new(1 * time.Second),
 		}, info.Queue, info.ID); err != nil {
-			return info.ID, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+			return info.ID, err
 		}
 	}
 
@@ -1864,7 +1858,7 @@ func (r *machineRepository) Resurrect(ctx context.Context) ([]*apiv2.Machine, er
 		if isDead || provisioningEvents.FailedMachineReclaim {
 			log.Info("resurrecting machine", "liveliness", provisioningEvents.Liveliness, "since", time.Since(*provisioningEvents.LastEventTime).String())
 
-			if _, err := r.MachineBMCCommand(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED, RunSync(false)); err != nil {
+			if _, err := r.MachineBMCCommandTask(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED, RunSync(false)); err != nil {
 				log.Error("error during machine resurrection", "error", err)
 				continue
 			}
@@ -2054,7 +2048,7 @@ func (r *Store) MachineInstallationSucceededHandleFn(ctx context.Context, t *asy
 	if _, err := r.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, m, payload.Vrf); err != nil {
 		return err
 	}
-	_, err = r.UnscopedMachine().AdditionalMethods().MachineBMCCommand(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_CREATED, RunSync(false))
+	_, err = r.UnscopedMachine().AdditionalMethods().MachineBMCCommandTask(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_CREATED, RunSync(false))
 	if err != nil {
 		return fmt.Errorf("unable to send machine bmc command to trigger boot to disk: %w", err)
 	}
@@ -2153,13 +2147,16 @@ func (r *Store) MachineDecommissionHandleFn(ctx context.Context, t *asynq.Task) 
 
 	r.log.Debug("send bmc command to decommission machine")
 
-	taskID, err := r.UnscopedMachine().AdditionalMethods().MachineBMCCommand(ctx, payload.UUID, payload.Partition, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
+	bmcCtx, cancel := context.WithTimeout(ctx, bmcCommandTimeout)
+	defer cancel()
+
+	bmcCommandPayload, err := task.NewBMCCommandPayload(payload.UUID, payload.Partition, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
 	if err != nil {
-		return fmt.Errorf("unable to send machine delete bmc command: %w", err)
+		return fmt.Errorf("unable to create bmc command payload, %w", asynq.SkipRetry)
 	}
 
-	if _, err := r.Task().WatchForTaskCompletion(ctx, nil, "default", taskID); err != nil {
-		return fmt.Errorf("metal-bmc did not complete machine delete task: %w", err)
+	if err := r.runMachineBMCCommand(bmcCtx, bmcCommandPayload); err != nil {
+		return fmt.Errorf("metal-bmc did not complete machine delete command: %w", err)
 	}
 
 	r.log.Debug("machine delete bmc command issued")
@@ -2185,17 +2182,18 @@ func (r *Store) MachineBMCCommandHandleFn(ctx context.Context, t *asynq.Task) er
 
 	r.log.Info("machine bmc command handler", "machine", payload.UUID, "command", payload.Command)
 
+	return r.runMachineBMCCommand(ctx, payload)
+}
+
+func (r *Store) runMachineBMCCommand(ctx context.Context, payload *task.MachineBMCCommandPayload) error {
 	if err := r.queue.PushMachineCommand(ctx, payload.Partition, payload); err != nil {
 		return err
 	}
 
 	select {
 	case result := <-r.queue.WaitMachineCommandDone(ctx, payload.CommandID):
-		r.log.Debug("machine bmc command handler done received", "result", result)
+		r.log.Debug("machine bmc command done received", "machine", payload.UUID, "command", payload.Command, "result", result)
 		if result.Error != nil {
-			if _, writeErr := t.ResultWriter().Write([]byte(*result.Error)); writeErr != nil {
-				r.log.Warn("machine bmc command handler could not command execution error to task result", "error", writeErr)
-			}
 			return errors.New(*result.Error)
 		}
 		return nil

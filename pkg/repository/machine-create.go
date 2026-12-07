@@ -394,7 +394,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, p
 		placementTags = tags.ToTags(placementLabels.Labels)
 	}
 
-	desiredMachine, err := r.selectMachine(available, projectMachines, placementTags)
+	desiredMachine, err := selectSpreadMachine(available, projectMachines, placementTags)
 	if err != nil {
 		return nil, err
 	}
