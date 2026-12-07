@@ -219,6 +219,9 @@ func TestDatacenter_AssertSnapshot(t *testing.T) {
 						networks[nw.Id] = nw
 						networks["network-2"].Consumption.Ipv4.UsedIps = 3
 					},
+					VrfPool: func(acquired map[uint]struct{}) {
+						acquired[43] = struct{}{}
+					},
 					IPs: func(ips map[string]*apiv2.IP) {
 						ips[ip.Ip] = ip
 					},
@@ -508,6 +511,9 @@ func TestDatacenter_Assert(t *testing.T) {
 					Networks: func(networks map[string]*apiv2.Network) {
 						networks[nw.Id] = nw
 						networks["network-2"].Consumption.Ipv4.UsedIps = 3
+					},
+					VrfPool: func(acquired map[uint]struct{}) {
+						acquired[43] = struct{}{}
 					},
 					IPs: func(ips map[string]*apiv2.IP) {
 						ips[ip.Ip] = ip
