@@ -87,7 +87,7 @@ func (m *machineServiceServer) BMCCommand(ctx context.Context, req *apiv2.Machin
 		return nil, errorutil.FailedPrecondition("machine %q does not have bmc connections details yet", req.Uuid)
 	}
 
-	taskID, err := m.repo.Machine(req.Project).AdditionalMethods().MachineBMCCommand(ctx, machine.Uuid, machine.Partition.Id, req.Command)
+	taskID, err := m.repo.Machine(req.Project).AdditionalMethods().MachineBMCCommandTask(ctx, machine.Uuid, machine.Partition.Id, req.Command)
 	if err != nil {
 		return nil, err
 	}

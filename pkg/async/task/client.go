@@ -12,18 +12,22 @@ import (
 	"uuid"
 
 	"github.com/hibiken/asynq"
+	"github.com/metal-stack/api/go/errorutil"
 	"github.com/redis/go-redis/v9"
 )
 
 const (
 	defaultTaskRetention         = 14 * 24 * time.Hour // only with retention a task will be stored after task failure
+	defaultTaskDeadline          = 5 * time.Minute
 	defaultTaskWatchTimeout      = 10 * time.Second
 	defaultTaskWatchPollInterval = 100 * time.Millisecond
 )
 
 var (
-	defaultAsynqRetries = asynq.MaxRetry(50)
-	defaultAsynqTimeout = asynq.Timeout(20 * time.Minute)
+	ErrTaskIsStillRunning = errors.New("task did not finish yet and keeps running in the background")
+
+	defaultAsynqRetries = asynq.MaxRetry(25)
+	defaultAsynqTimeout = asynq.Timeout(30 * time.Second)
 )
 
 type (
@@ -80,12 +84,18 @@ type WatchConfig struct {
 }
 
 func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, queue, id string) (*asynq.TaskInfo, error) {
+	// a task is put to archive if it failed and will not be retried, to completed if it succeeds successfully
+	return c.watchTask(ctx, cfg, queue, id, asynq.TaskStateArchived, asynq.TaskStateCompleted)
+}
+
+func (c *Client) WatchForTaskSuccess(ctx context.Context, cfg *WatchConfig, queue, id string) (*asynq.TaskInfo, error) {
+	return c.watchTask(ctx, cfg, queue, id, asynq.TaskStateCompleted)
+}
+
+func (c *Client) watchTask(ctx context.Context, cfg *WatchConfig, queue, id string, finalStates ...asynq.TaskState) (*asynq.TaskInfo, error) {
 	var (
 		timeout  = defaultTaskWatchTimeout
 		interval = defaultTaskWatchPollInterval
-
-		// a task is put to archive if it failed and will not be retried, to completed if it succeeds successfully
-		finalStates = []asynq.TaskState{asynq.TaskStateArchived, asynq.TaskStateCompleted}
 
 		// this is just for nicer error messages
 		finalStatesString = func() string {
@@ -123,9 +133,10 @@ func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, q
 		select {
 		case <-ticker.C:
 			var err error
+
 			info, err = c.GetTaskInfo(queue, id)
 			if err != nil {
-				return nil, err
+				return nil, errorutil.Internal("unable to get task info of task %q: %w", id, err)
 			}
 
 			if slices.Contains(finalStates, info.State) {
@@ -133,15 +144,19 @@ func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, q
 				return info, nil
 			}
 
+			if info.State == asynq.TaskStateArchived || info.State == asynq.TaskStateCompleted {
+				return nil, errorutil.Internal("task %q of type %q reached state %q instead of one of expected states %q, last error: %s", info.ID, info.Type, info.State.String(), finalStatesString, info.LastErr)
+			}
+
 			c.log.Debug("watched task state not yet reached", "task-id", info.ID, "task-type", info.Type, "got", info.State.String(), "want", finalStatesString, "last-err", info.LastErr)
 			continue
 
 		case <-ctx.Done():
 			if info != nil {
-				return nil, fmt.Errorf("context cancelled, task %q of type %q did not reach one of expected states %q (had %q), last error: %s", info.ID, info.Type, finalStatesString, info.State.String(), info.LastErr)
+				return nil, errorutil.CodeDeadlineExceeded("%w, task %q of type %q did not reach one of expected states %q (had %q), last error: %s", ErrTaskIsStillRunning, info.ID, info.Type, finalStatesString, info.State.String(), info.LastErr)
 			}
 
-			return nil, fmt.Errorf("context cancelled before the task %q was even received once", id)
+			return nil, errorutil.CodeDeadlineExceeded("%w, task %q was not received once", ErrTaskIsStillRunning, id)
 		}
 	}
 }
@@ -231,6 +246,12 @@ func (c *Client) NewTask(payload TaskPayload, additionalOpts ...asynq.Option) (*
 		return opt.Type() == asynq.RetentionOpt
 	}) {
 		opts = append(opts, asynq.Retention(defaultTaskRetention))
+	}
+
+	if !slices.ContainsFunc(additionalOpts, func(opt asynq.Option) bool {
+		return opt.Type() == asynq.DeadlineOpt
+	}) {
+		opts = append(opts, asynq.Deadline(time.Now().Add(defaultTaskDeadline)))
 	}
 
 	task := asynq.NewTask(string(payload.Type()), encoded, append(opts, additionalOpts...)...)

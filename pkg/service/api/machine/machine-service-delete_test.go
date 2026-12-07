@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/avast/retry-go/v4"
 	"github.com/google/go-cmp/cmp"
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
@@ -141,7 +139,9 @@ func Test_machineServiceServer_DeleteMachine(t *testing.T) {
 
 				findTaskInList = func(taskType task.TaskType) (*adminv2.TaskInfo, error) {
 					resp, err := taskServer.List(ctx, &adminv2.TaskServiceListRequest{})
-					require.NoError(t, err)
+					if err != nil {
+						return nil, err
+					}
 
 					idx := slices.IndexFunc(resp.Tasks, func(info *adminv2.TaskInfo) bool {
 						return info.Type == string(taskType)
@@ -165,61 +165,33 @@ func Test_machineServiceServer_DeleteMachine(t *testing.T) {
 					return nil
 				}
 
-				// wait for the bmc command to be triggered and fake a response
-				var bmcPayload *task.MachineBMCCommandPayload
-
-				err := retry.Do(func() error {
-					tsk, err := findTaskInList(task.TypeMachineBMCCommand)
+				select {
+				case msg := <-dc.GetTestStore().GetQueue().WaitMachineCommand(t.Context(), sc.Partition1):
+					tsk, err := findTaskInList(task.TypeMachineDecommission)
 					if err != nil {
 						return err
 					}
 
-					payload, err := task.DecodePayload[*task.MachineBMCCommandPayload](tsk.Payload)
+					payload, err := task.DecodePayload[*task.MachineDecommissionPayload](tsk.Payload)
 					if err != nil {
 						return err
 					}
 
-					bmcPayload = payload
+					if payload.UUID != rq.Uuid {
+						return fmt.Errorf("decommission task is for machine %q, expected %q", payload.UUID, rq.Uuid)
+					}
 
 					if tsk.State != adminv2.TaskState_TASK_STATE_ACTIVE {
-						return fmt.Errorf("task state not yet reached")
+						return fmt.Errorf("decommission task should be active while waiting for metal-bmc, got %s", tsk.State)
 					}
 
-					return nil
-				}, retry.Attempts(5), retry.Delay(1*time.Second), retry.Context(t.Context()))
-				if err != nil {
-					return err
-				}
-
-				if _, err = dc.GetTestStore().UnscopedMachine().AdditionalMethods().BMCCommandDone(t.Context(), &infrav2.BMCCommandDoneRequest{
-					CommandId: bmcPayload.CommandID,
-				}); err != nil {
-					return err
-				}
-
-				err = retry.Do(func() error {
-					tsk, err := findTaskInList(task.TypeMachineBMCCommand)
-					if err != nil {
+					if _, err := dc.GetTestStore().UnscopedMachine().AdditionalMethods().BMCCommandDone(t.Context(), &infrav2.BMCCommandDoneRequest{
+						CommandId: msg.CommandID,
+					}); err != nil {
 						return err
 					}
-
-					payload, err := task.DecodePayload[*task.MachineBMCCommandPayload](tsk.Payload)
-					if err != nil {
-						return err
-					}
-
-					bmcPayload = payload
-
-					log.Info("task poll in bmc simulation", "state", tsk.State.String())
-
-					if tsk.State != adminv2.TaskState_TASK_STATE_COMPLETED {
-						return fmt.Errorf("task state not yet reached")
-					}
-
-					return nil
-				}, retry.Attempts(5), retry.Delay(1*time.Second), retry.Context(t.Context()))
-				if err != nil {
-					return err
+				case <-t.Context().Done():
+					return t.Context().Err()
 				}
 
 				log.Info("bmc simulation done")
