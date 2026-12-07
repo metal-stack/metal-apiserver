@@ -1,18 +1,13 @@
 package housekeeping
 
 import (
-	"fmt"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/avast/retry-go/v4"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
-	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	admintask "github.com/metal-stack/metal-apiserver/pkg/service/admin/task"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	sc "github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
 	"github.com/stretchr/testify/require"
@@ -159,7 +154,6 @@ func Test_machineServiceServer_Resurrect(t *testing.T) {
 	}
 
 	dc := test.NewDatacenter(t)
-	log := dc.GetTestStore().GetLogger()
 	defer dc.Close()
 
 	for _, tt := range tests {
@@ -183,55 +177,18 @@ func Test_machineServiceServer_Resurrect(t *testing.T) {
 			if tt.wantResurrected {
 				simDone = make(chan struct{})
 
-				// The decommission workflow triggers a bmc command which needs to be acknowledged for it to complete.
-				taskServer := admintask.New(admintask.Config{
-					Log:  log,
-					Repo: testStore.Store,
-				})
-				findActiveBMCCommandTask := func() (*adminv2.TaskInfo, error) {
-					resp, err := taskServer.List(ctx, &adminv2.TaskServiceListRequest{})
-					if err != nil {
-						return nil, err
-					}
-
-					idx := slices.IndexFunc(resp.Tasks, func(info *adminv2.TaskInfo) bool {
-						return info.Type == string(task.TypeMachineBMCCommand) && info.State == adminv2.TaskState_TASK_STATE_ACTIVE
-					})
-					if idx == -1 {
-						return nil, fmt.Errorf("no active bmc command task found")
-					}
-
-					return resp.Tasks[idx], nil
-				}
-
 				go func() {
 					defer close(simDone)
 
-					var bmcPayload *task.MachineBMCCommandPayload
-
-					err := retry.Do(func() error {
-						tsk, err := findActiveBMCCommandTask()
-						if err != nil {
-							return err
+					select {
+					case msg := <-testStore.GetQueue().WaitMachineCommand(t.Context(), sc.Partition1):
+						if _, err := testStore.UnscopedMachine().AdditionalMethods().BMCCommandDone(t.Context(), &infrav2.BMCCommandDoneRequest{
+							CommandId: msg.CommandID,
+						}); err != nil {
+							simErr = err
 						}
-
-						payload, err := task.DecodePayload[*task.MachineBMCCommandPayload](tsk.Payload)
-						if err != nil {
-							return err
-						}
-
-						bmcPayload = payload
-						return nil
-					}, retry.Attempts(10), retry.Delay(1*time.Second), retry.Context(ctx))
-					if err != nil {
-						simErr = err
-						return
-					}
-
-					if _, err = testStore.UnscopedMachine().AdditionalMethods().BMCCommandDone(ctx, &infrav2.BMCCommandDoneRequest{
-						CommandId: bmcPayload.CommandID,
-					}); err != nil {
-						simErr = err
+					case <-t.Context().Done():
+						simErr = t.Context().Err()
 					}
 				}()
 			}
