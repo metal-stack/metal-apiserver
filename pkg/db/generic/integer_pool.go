@@ -184,6 +184,8 @@ func (ip *integerPool) ReleaseUniqueInteger(ctx context.Context, id uint) error 
 	return nil
 }
 
+// AcquiredIntegers returns the list of acquired integers of this pool.
+// This is mainly here for testing purposes, it should not be called from production code because it's costly.
 func (ip *integerPool) AcquiredIntegers(ctx context.Context) ([]uint, error) {
 	res, err := ip.table.Run(ip.r.queryExecutor, r.RunOpts{Context: ctx})
 	if err != nil {
