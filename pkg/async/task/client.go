@@ -262,12 +262,16 @@ func (c *Client) listQueueTasks(queue string) ([]*asynq.TaskInfo, error) {
 func listAll(queue string, callFn taskListFn) ([]*asynq.TaskInfo, error) {
 	var (
 		size = 1000
-		page = 0
+		page = 1
 		all  []*asynq.TaskInfo
 	)
 
 	for {
 		res, err := callFn(queue, asynq.PageSize(size), asynq.Page(page))
+		// the default queue gets only created once a task was pushed, so we need to ignore not found queue
+		if errors.Is(err, asynq.ErrQueueNotFound) {
+			return nil, nil
+		}
 		if err != nil {
 			return nil, fmt.Errorf("unable to list tasks in queue %q: %w", queue, err)
 		}
