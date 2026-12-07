@@ -160,7 +160,10 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 		err = r.ds.Machine().Update(ctx, machine)
 		if err != nil {
-			// TODO: cleanup ASN if not 0 and if no machine with an allocation yet
+			releaseErr := r.releaseASN(ctx, machine.ID, asn)
+			if releaseErr != nil {
+				return fmt.Errorf("failed to release asn: %w; cleanup due to error %w", releaseErr, err)
+			}
 			return fmt.Errorf("error when allocating machine %q: %w", machine.ID, err)
 		}
 
