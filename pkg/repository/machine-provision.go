@@ -18,6 +18,7 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
+	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/samber/lo"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -74,8 +75,20 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	})
 
 	g.Go(func() error {
+		m, err := r.UnscopedMachine().Get(ctx, machine.ID)
+		if err != nil {
+			return fmt.Errorf("unable to fetch machine %s: %w", machine.ID, err)
+		}
+
+		if m.Allocation != nil && len(m.Allocation.Networks) > 0 {
+			idx := slices.IndexFunc(m.Allocation.Networks, func(n *apiv2.MachineNetwork) bool {
+				return pointer.SafeDeref(n).Asn > 0
+			})
+			asn = m.Allocation.Networks[idx].Asn
+			return nil
+		}
+
 		// the same unique ASN on all networks of this machine
-		// TODO: how to make this idempotent?
 		res, err := r.UnscopedMachine().AdditionalMethods().acquireAsnTask(ctx)
 		if err != nil {
 			return fmt.Errorf("unable to acquire asn: %w", err)
@@ -87,6 +100,10 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	})
 
 	if err := g.Wait(); err != nil {
+		releaseErr := r.releaseASN(ctx, machine.ID, asn)
+		if releaseErr != nil {
+			return fmt.Errorf("failed to release asn: %w; cleanup due to error %w", releaseErr, err)
+		}
 		return err
 	}
 
@@ -104,6 +121,10 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	}
 
 	if err := g.Wait(); err != nil {
+		releaseErr := r.releaseASN(ctx, machine.ID, asn)
+		if releaseErr != nil {
+			return fmt.Errorf("failed to release asn: %w; cleanup due to error %w", releaseErr, err)
+		}
 		return err
 	}
 
@@ -139,6 +160,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 		err = r.ds.Machine().Update(ctx, machine)
 		if err != nil {
+			// TODO: cleanup ASN if not 0 and if no machine with an allocation yet
 			return fmt.Errorf("error when allocating machine %q: %w", machine.ID, err)
 		}
 
@@ -533,4 +555,28 @@ func convertNTPServers(requestNTPServers []*apiv2.NTPServer) []metal.NTPServer {
 	}
 
 	return result
+}
+
+func (r *Store) releaseASN(ctx context.Context, machineID string, asn uint32) error {
+	m, err := r.UnscopedMachine().Get(ctx, machineID)
+	if err != nil {
+		return fmt.Errorf("unable to fetch machine %s for cleanup: %w", machineID, err)
+	}
+
+	if m.Allocation == nil {
+		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
+	}
+
+	if len(m.Allocation.Networks) == 0 {
+		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
+	}
+
+	idx := slices.IndexFunc(m.Allocation.Networks, func(n *apiv2.MachineNetwork) bool {
+		return pointer.SafeDeref(n).Asn == asn
+	})
+	if idx < 0 {
+		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
+	}
+
+	return nil
 }
