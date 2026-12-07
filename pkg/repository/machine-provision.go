@@ -76,7 +76,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	g.Go(func() error {
 		// the same unique ASN on all networks of this machine
 		// TODO: how to make this idempotent?
-		res, err := r.UnscopedMachine().AdditionalMethods().acquireAsn(ctx)
+		res, err := r.UnscopedMachine().AdditionalMethods().acquireASN(ctx)
 		if err != nil {
 			return fmt.Errorf("unable to acquire asn: %w", err)
 		}
