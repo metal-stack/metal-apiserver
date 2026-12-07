@@ -24,8 +24,8 @@ const (
 	ASNMax = uint32(4294967294)
 )
 
-// acquireAsnTask fetches a unique integer by using the existing integer pool and adding to ASNBase
-func (r *machineRepository) acquireAsnTask(ctx context.Context) (*uint32, error) {
+// acquireASN fetches a unique integer by using the existing integer pool and adding to ASNBase
+func (r *machineRepository) acquireASN(ctx context.Context) (*uint32, error) {
 	i, err := r.s.ds.AsnPool().AcquireRandomUniqueInteger(ctx)
 	if err != nil {
 		return nil, err

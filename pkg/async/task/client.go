@@ -73,8 +73,9 @@ func (c *Client) DeleteTask(queue, id string) error {
 }
 
 // CancelTask attempts to cancel an active task.
-// if the task is not in a final state, it will be archived.
 // if the task is currently active, it sends a context cancellation and waits for the task to complete (independent of the outcome).
+// if the task is still pending, scheduled or retried, it will be moved to archived.
+// if the task is already in a final state, the function returns immediately.
 func (c *Client) CancelTask(ctx context.Context, queue, id string) error {
 	info, err := c.GetTaskInfo(queue, id)
 	if err != nil {

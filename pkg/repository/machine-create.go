@@ -89,7 +89,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 		}
 
 		// the same unique ASN on all networks of this machine
-		res, err := r.UnscopedMachine().AdditionalMethods().acquireAsnTask(ctx)
+		res, err := r.UnscopedMachine().AdditionalMethods().acquireASN(ctx)
 		if err != nil {
 			return fmt.Errorf("unable to acquire asn: %w", err)
 		}

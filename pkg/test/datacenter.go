@@ -43,6 +43,8 @@ type (
 		Switches          map[string]*apiv2.Switch
 		SwitchStatuses    map[string]*metal.SwitchStatus
 		Machines          map[string]*apiv2.Machine
+		AsnPool           map[uint]struct{}
+		VrfPool           map[uint]struct{}
 	}
 
 	Asserters struct {
@@ -57,6 +59,8 @@ type (
 		Switches          func(switches map[string]*apiv2.Switch)
 		SwitchStatuses    func(switchStatuses map[string]*metal.SwitchStatus)
 		Machines          func(machines map[string]*apiv2.Machine)
+		AsnPool           func(acquired map[uint]struct{})
+		VrfPool           func(acquired map[uint]struct{})
 	}
 )
 
@@ -83,6 +87,8 @@ func NewDatacenter(t testing.TB, testOpts ...testOpt) *Datacenter {
 			Switches:          make(map[string]*apiv2.Switch),
 			SwitchStatuses:    make(map[string]*metal.SwitchStatus),
 			Machines:          make(map[string]*apiv2.Machine),
+			AsnPool:           make(map[uint]struct{}),
+			VrfPool:           make(map[uint]struct{}),
 		},
 	}
 
@@ -124,6 +130,8 @@ func (dc *Datacenter) Create(spec *scenarios.DatacenterSpec) {
 	e.Switches = currentEntities.Switches
 	e.SwitchStatuses = currentEntities.SwitchStatuses
 	e.Machines = currentEntities.Machines
+	e.AsnPool = currentEntities.AsnPool
+	e.VrfPool = currentEntities.VrfPool
 	dc.entities = e
 }
 
@@ -180,6 +188,14 @@ func (dc *Datacenter) GetSwitchStatuses() map[string]*metal.SwitchStatus {
 
 func (dc *Datacenter) GetMachines() map[string]*apiv2.Machine {
 	return dc.entities.Machines
+}
+
+func (dc *Datacenter) GetAsnPool() map[uint]struct{} {
+	return dc.entities.AsnPool
+}
+
+func (dc *Datacenter) GetVrfPool() map[uint]struct{} {
+	return dc.entities.VrfPool
 }
 
 func (dc *Datacenter) GetFilesystemLayouts() map[string]*apiv2.FilesystemLayout {
@@ -245,6 +261,12 @@ func (dc *Datacenter) AssertSnapshot(snapshot *Entities, mods *Asserters, opts .
 		}
 		if mods.Machines != nil {
 			mods.Machines(copied.Machines)
+		}
+		if mods.AsnPool != nil {
+			mods.AsnPool(copied.AsnPool)
+		}
+		if mods.VrfPool != nil {
+			mods.VrfPool(copied.VrfPool)
 		}
 	}
 
@@ -319,6 +341,12 @@ func (dc *Datacenter) Assert(mods *Asserters, opts ...cmp.Option) error {
 		}
 		if mods.Machines != nil {
 			mods.Machines(snapshot.Machines)
+		}
+		if mods.AsnPool != nil {
+			mods.AsnPool(snapshot.AsnPool)
+		}
+		if mods.VrfPool != nil {
+			mods.VrfPool(snapshot.VrfPool)
 		}
 	}
 
@@ -541,6 +569,12 @@ func (e *Entities) deepCopy() (*Entities, error) {
 	if copied.Machines, err = deepCopy(e.Machines); err != nil {
 		return nil, err
 	}
+	if copied.AsnPool, err = deepCopy(e.AsnPool); err != nil {
+		return nil, err
+	}
+	if copied.VrfPool, err = deepCopy(e.VrfPool); err != nil {
+		return nil, err
+	}
 
 	return copied, nil
 }
@@ -651,5 +685,23 @@ func getCurrentEntities(ctx context.Context, store *testStore) (*Entities, error
 	for _, m := range machines {
 		e.Machines[m.Uuid] = m
 	}
+	if e.AsnPool, err = acquiredIntegers(ctx, store.ds.AsnPool().AcquiredIntegers); err != nil {
+		return nil, err
+	}
+	if e.VrfPool, err = acquiredIntegers(ctx, store.ds.VrfPool().AcquiredIntegers); err != nil {
+		return nil, err
+	}
 	return e, nil
+}
+
+func acquiredIntegers(ctx context.Context, list func(ctx context.Context) ([]uint, error)) (map[uint]struct{}, error) {
+	acquired, err := list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[uint]struct{}, len(acquired))
+	for _, i := range acquired {
+		result[i] = struct{}{}
+	}
+	return result, nil
 }

@@ -340,7 +340,7 @@ func (s *testStore) Cleanup(t testing.TB) {
 		require.NoError(t, err)
 	}
 
-	for i := range 99 {
+	for i := range 100 {
 		err := s.ds.AsnPool().ReleaseUniqueInteger(t.Context(), uint(i+1))
 		require.NoError(t, err)
 		err = s.ds.VrfPool().ReleaseUniqueInteger(t.Context(), uint(i+1))
