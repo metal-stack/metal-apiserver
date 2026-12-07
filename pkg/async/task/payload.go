@@ -3,9 +3,13 @@ package task
 import (
 	"encoding/json"
 	"fmt"
+	"uuid"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
+	"github.com/metal-stack/api/go/enum"
+	"github.com/metal-stack/api/go/errorutil"
+	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 )
 
 const (
@@ -162,6 +166,20 @@ func (p *MachineRegisterPayload) Type() TaskType {
 
 func (p *MachineProvisionPayload) Type() TaskType {
 	return TypeMachineProvision
+}
+
+func NewBMCCommandPayload(machineUUID, partition string, command apiv2.MachineBMCCommand) (*MachineBMCCommandPayload, error) {
+	cmdString, err := enum.GetStringValue(command)
+	if err != nil {
+		return nil, errorutil.InvalidArgument("unknown command: %s", command)
+	}
+
+	return &MachineBMCCommandPayload{
+		UUID:      machineUUID,
+		Partition: partition,
+		Command:   *cmdString,
+		CommandID: machineUUID + ":machine-bmc-command:" + *cmdString + ":" + uuid.NewV7().String(),
+	}, nil
 }
 
 // EncodePayload can be used to encode a task payload using json marshal.

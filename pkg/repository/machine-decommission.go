@@ -162,13 +162,16 @@ func (r *Store) MachineDecommissionHandleFn(ctx context.Context, t *asynq.Task) 
 
 	r.log.Debug("send bmc command to decommission machine")
 
-	taskID, err := r.UnscopedMachine().AdditionalMethods().MachineBMCCommand(ctx, payload.UUID, payload.Partition, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
+	bmcCtx, cancel := context.WithTimeout(ctx, bmcCommandTimeout)
+	defer cancel()
+
+	bmcCommandPayload, err := task.NewBMCCommandPayload(payload.UUID, payload.Partition, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
 	if err != nil {
-		return fmt.Errorf("unable to send machine delete bmc command: %w", err)
+		return fmt.Errorf("unable to create bmc command payload, %w", asynq.SkipRetry)
 	}
 
-	if _, err := r.Task().WatchForTaskCompletion(ctx, nil, "default", taskID); err != nil {
-		return fmt.Errorf("metal-bmc did not complete machine delete task: %w", err)
+	if err := r.runMachineBMCCommand(bmcCtx, bmcCommandPayload); err != nil {
+		return fmt.Errorf("metal-bmc did not complete machine delete command: %w", err)
 	}
 
 	r.log.Debug("machine delete bmc command issued")
