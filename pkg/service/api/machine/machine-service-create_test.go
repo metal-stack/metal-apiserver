@@ -21,18 +21,6 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
-// TODO:
-// - convert to datacenter asserters
-// - convert impl or rollback to asynq task
-// - [x] allocation with error injection
-// - [x] assert acquired ips have proper tags
-// - [x] assert firewalls have vpn
-// - [x] test with reservations
-// - [x] test with size-image-constraints
-// - [x] write e2e tests
-// - [x] allocate 100 machines in parallel
-// - [x] try parallel allocation
-
 func Test_machineServiceServer_CreateMachine(t *testing.T) {
 	t.Parallel()
 

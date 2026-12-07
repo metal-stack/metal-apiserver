@@ -75,16 +75,16 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	})
 
 	g.Go(func() error {
-		m, err := r.UnscopedMachine().Get(ctx, machine.ID)
+		m, err := r.UnscopedMachine().AdditionalMethods().get(ctx, machine.ID)
 		if err != nil {
 			return fmt.Errorf("unable to fetch machine %s: %w", machine.ID, err)
 		}
 
-		if m.Allocation != nil && len(m.Allocation.Networks) > 0 {
-			idx := slices.IndexFunc(m.Allocation.Networks, func(n *apiv2.MachineNetwork) bool {
-				return pointer.SafeDeref(n).Asn > 0
+		if m.Allocation != nil && len(m.Allocation.MachineNetworks) > 0 {
+			idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
+				return pointer.SafeDeref(n).ASN > 0
 			})
-			asn = m.Allocation.Networks[idx].Asn
+			asn = m.Allocation.MachineNetworks[idx].ASN
 			return nil
 		}
 
@@ -561,7 +561,7 @@ func convertNTPServers(requestNTPServers []*apiv2.NTPServer) []metal.NTPServer {
 }
 
 func (r *Store) releaseASN(ctx context.Context, machineID string, asn uint32) error {
-	m, err := r.UnscopedMachine().Get(ctx, machineID)
+	m, err := r.UnscopedMachine().AdditionalMethods().get(ctx, machineID)
 	if err != nil {
 		return fmt.Errorf("unable to fetch machine %s for cleanup: %w", machineID, err)
 	}
@@ -570,12 +570,12 @@ func (r *Store) releaseASN(ctx context.Context, machineID string, asn uint32) er
 		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
 	}
 
-	if len(m.Allocation.Networks) == 0 {
+	if len(m.Allocation.MachineNetworks) == 0 {
 		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
 	}
 
-	idx := slices.IndexFunc(m.Allocation.Networks, func(n *apiv2.MachineNetwork) bool {
-		return pointer.SafeDeref(n).Asn == asn
+	idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
+		return pointer.SafeDeref(n).ASN == asn
 	})
 	if idx < 0 {
 		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
