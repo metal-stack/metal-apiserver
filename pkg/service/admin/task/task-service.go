@@ -50,13 +50,14 @@ func (t *taskServiceServer) Delete(_ context.Context, req *adminv2.TaskServiceDe
 }
 
 func (t *taskServiceServer) List(_ context.Context, req *adminv2.TaskServiceListRequest) (*adminv2.TaskServiceListResponse, error) {
-	tasks, err := t.repo.Task().List(req.Queue)
+	tasks, nextPage, err := t.repo.Task().List(req.Queue, req.Count, req.Page)
 	if err != nil {
 		return nil, err
 	}
 
 	return &adminv2.TaskServiceListResponse{
-		Tasks: toProtos(tasks),
+		Tasks:    toProtos(tasks),
+		NextPage: nextPage,
 	}, nil
 }
 

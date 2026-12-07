@@ -146,41 +146,114 @@ func (c *Client) WatchForTaskCompletion(ctx context.Context, cfg *WatchConfig, q
 	}
 }
 
-func (c *Client) List(queue *string) ([]*asynq.TaskInfo, error) {
+// List returns the tasks of the given queue, or of all queues if queue is nil.
+//
+// Tasks are returned in a stable order: queue by queue, and within a queue grouped
+// by state (active, pending, retry, archived, completed).
+//
+// If count is nil or zero, all tasks are returned, page is ignored and nextPage is nil.
+// Otherwise at most count tasks are returned, starting at the given page.
+// Pages start at 1, a nil or zero page refers to the first page.
+// If there are more tasks after the returned page, nextPage contains the number of the next page,
+// otherwise it is nil.
+func (c *Client) List(queue *string, count, page *uint32) (tasks []*asynq.TaskInfo, nextPage *uint32, err error) {
+	var queues []string
+
 	if queue != nil {
-		return c.listQueueTasks(*queue)
-	}
-
-	queues, err := c.GetQueues()
-	if err != nil {
-		return nil, err
-	}
-
-	var tasks []*asynq.TaskInfo
-
-	for _, q := range queues {
-		ts, err := c.listQueueTasks(q)
+		queues = []string{*queue}
+	} else {
+		queues, err = c.GetQueues()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+	}
+
+	if count == nil || *count == 0 {
+		for _, q := range queues {
+			ts, err := c.listQueueTasks(q)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			tasks = append(tasks, ts...)
 		}
 
-		tasks = append(tasks, ts...)
+		return tasks, nil, nil
 	}
 
-	return tasks, nil
+	pageNum := uint32(1)
+	if page != nil && *page > 0 {
+		pageNum = *page
+	}
+
+	var (
+		limit = int(*count)
+		skip  = int(pageNum-1) * limit
+		// fetch one more task than requested to find out whether there is a next page
+		fetch = limit + 1
+	)
+
+	tasks = make([]*asynq.TaskInfo, 0, fetch)
+
+	collect := func() ([]*asynq.TaskInfo, *uint32, error) {
+		if len(tasks) > limit {
+			next := pageNum + 1
+			return tasks[:limit], &next, nil
+		}
+		return tasks, nil, nil
+	}
+
+	for _, q := range queues {
+		info, err := c.inspector.GetQueueInfo(q)
+		if err != nil {
+			return nil, nil, fmt.Errorf("unable to get info of queue %q: %w", q, err)
+		}
+
+		for _, src := range c.listSources(info) {
+			// skip whole task lists which are entirely before the requested page
+			if skip >= src.size {
+				skip -= src.size
+				continue
+			}
+
+			res, err := listRange(q, src.listFn, skip, fetch-len(tasks))
+			if err != nil {
+				return nil, nil, err
+			}
+
+			skip = 0
+			tasks = append(tasks, res...)
+
+			if len(tasks) >= fetch {
+				return collect()
+			}
+		}
+	}
+
+	return collect()
+}
+
+type listSource struct {
+	listFn taskListFn
+	size   int
+}
+
+// listSources returns the task lists of a queue in the order they are listed together with their current size.
+func (c *Client) listSources(info *asynq.QueueInfo) []listSource {
+	return []listSource{
+		{listFn: c.inspector.ListActiveTasks, size: info.Active},
+		{listFn: c.inspector.ListPendingTasks, size: info.Pending},
+		{listFn: c.inspector.ListRetryTasks, size: info.Retry},
+		{listFn: c.inspector.ListArchivedTasks, size: info.Archived},
+		{listFn: c.inspector.ListCompletedTasks, size: info.Completed},
+	}
 }
 
 func (c *Client) listQueueTasks(queue string) ([]*asynq.TaskInfo, error) {
 	var all []*asynq.TaskInfo
 
-	for _, listFn := range []taskListFn{
-		c.inspector.ListActiveTasks,
-		c.inspector.ListPendingTasks,
-		c.inspector.ListRetryTasks,
-		c.inspector.ListArchivedTasks,
-		c.inspector.ListCompletedTasks,
-	} {
-		res, err := listAll(queue, listFn)
+	for _, src := range c.listSources(&asynq.QueueInfo{}) {
+		res, err := listAll(queue, src.listFn)
 		if err != nil {
 			return nil, err
 		}
@@ -191,10 +264,44 @@ func (c *Client) listQueueTasks(queue string) ([]*asynq.TaskInfo, error) {
 	return all, nil
 }
 
+// listRange returns at most n tasks of the given list, starting at offset.
+// It uses n as page size, so at most two pages need to be fetched from the backend.
+func listRange(queue string, callFn taskListFn, offset, n int) ([]*asynq.TaskInfo, error) {
+	var (
+		pageNum = offset/n + 1 // asynq pages start at 1
+		start   = offset % n
+		result  []*asynq.TaskInfo
+	)
+
+	for len(result) < n {
+		res, err := callFn(queue, asynq.PageSize(n), asynq.Page(pageNum))
+		if err != nil {
+			return nil, fmt.Errorf("unable to list tasks in queue %q: %w", queue, err)
+		}
+
+		if start < len(res) {
+			result = append(result, res[start:]...)
+		}
+
+		if len(res) < n {
+			break
+		}
+
+		start = 0
+		pageNum++
+	}
+
+	if len(result) > n {
+		result = result[:n]
+	}
+
+	return result, nil
+}
+
 func listAll(queue string, callFn taskListFn) ([]*asynq.TaskInfo, error) {
 	var (
 		size = 1000
-		page = 0
+		page = 1 // asynq pages start at 1, page 0 would result in a negative redis range
 		all  []*asynq.TaskInfo
 	)
 
