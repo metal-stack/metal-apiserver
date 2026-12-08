@@ -1079,8 +1079,7 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 
 	log.Debug("set machine waiting flag to true")
 
-	err = r.setMachineWaitingFlag(ctx, machineID, true)
-	if err != nil {
+	if err = r.setMachineWaitingFlag(ctx, machineID, true); err != nil {
 		return err
 	}
 

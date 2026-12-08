@@ -70,7 +70,11 @@ func (c *Client) Acquire(ctx context.Context, id string) (*Lease, error) {
 		holder = uuid.NewV7().String()
 	)
 
-	err := c.client.Do(ctx, c.client.B().Set().Key(key).Value(holder).Px(c.ttl).Build()).Error()
+	err := c.client.Do(ctx,
+		c.client.B().
+			Set().Key(key).Value(holder).
+			Px(c.ttl).Build(),
+	).Error()
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +110,10 @@ func (l *Lease) Release(ctx context.Context) bool {
 		l.cancel()
 		<-l.stopped
 
-		deleted, err := l.c.client.Do(ctx, l.c.client.B().Delifeq().Key(l.key).Value(l.holder).Build()).AsInt64()
+		deleted, err := l.c.client.Do(ctx,
+			l.c.client.B().
+				Delifeq().Key(l.key).Value(l.holder).Build(),
+		).AsInt64()
 		if err != nil {
 			l.c.log.Error("unable to release lease", "key", l.key, "error", err)
 			return
@@ -130,7 +137,12 @@ func (l *Lease) renewLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			err := l.c.client.Do(ctx, l.c.client.B().Set().Key(l.key).Value(l.holder).Ifeq(l.holder).PxMilliseconds(l.c.ttl.Milliseconds()).Build()).Error()
+			err := l.c.client.Do(ctx,
+				l.c.client.B().
+					Set().Key(l.key).Value(l.holder).
+					Ifeq(l.holder).
+					PxMilliseconds(l.c.ttl.Milliseconds()).Build(),
+			).Error()
 			if valkeygo.IsValkeyNil(err) {
 				l.c.log.Debug("lease lost", "key", l.key, "holder", l.holder)
 				close(l.lost)
