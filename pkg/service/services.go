@@ -82,6 +82,7 @@ type RedisConfig struct {
 	AsyncClient     *redis.Client
 	QueueClient     valkey.Client
 	ComponentClient valkey.Client
+	LeaseClient     valkey.Client
 }
 
 func New(ctx context.Context, log *slog.Logger, c Config) (*http.ServeMux, error) {

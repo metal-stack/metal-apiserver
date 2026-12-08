@@ -28,7 +28,7 @@ func Benchmark_e2e_ipService_Create(b *testing.B) {
 
 	tcr, err := apiClient.Adminv2().Tenant().Create(ctx, &adminv2.TenantServiceCreateRequest{
 		Tenant: &apiv2.TenantServiceCreateRequest{Name: "benchmark"},
-		Login: new("benchmark"),
+		Login:  new("benchmark"),
 	})
 	require.NoError(b, err)
 

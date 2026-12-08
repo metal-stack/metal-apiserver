@@ -77,7 +77,7 @@ func setupMachineCreateEnvironment(b *testing.B, ctx context.Context, apiClient 
 
 	tcr, err := apiClient.Adminv2().Tenant().Create(ctx, &adminv2.TenantServiceCreateRequest{
 		Tenant: &apiv2.TenantServiceCreateRequest{Name: "benchmark"},
-		Login: new("benchmark"),
+		Login:  new("benchmark"),
 	})
 	require.NoError(b, err)
 
@@ -171,7 +171,7 @@ func benchSwitch(name string, idx int) *apiv2.Switch {
 			Name:       fmt.Sprintf("Ethernet%d", port),
 			Identifier: fmt.Sprintf("Eth1/%d", port+1),
 			State:      &apiv2.NicState{Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP},
-			Mac:        new(benchMac(0xa0+idx, port)),
+			Mac:        new(benchMac(0xa0+idx, port)), // nolint:staticcheck
 		})
 	}
 
