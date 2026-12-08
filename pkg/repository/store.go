@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/metal-stack/api/go/errorutil"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -35,6 +36,7 @@ type (
 		ipam            ipamv1connect.IpamServiceClient
 		task            *task.Client
 		queue           *queue.Queue
+		lease           *lease.Client
 		component       valkey.Client
 		auditing        auditing.Auditing
 		headscaleClient *headscale.Client
@@ -51,6 +53,7 @@ type (
 		Ipam                  ipamv1connect.IpamServiceClient
 		Task                  *task.Client
 		Queue                 *queue.Queue
+		Lease                 *lease.Client
 		Component             valkey.Client
 		Auditing              auditing.Auditing
 		HeadscaleClient       *headscale.Client
@@ -81,6 +84,7 @@ func New(c Config) *Store {
 		ds:              c.Datastore,
 		task:            c.Task,
 		queue:           c.Queue,
+		lease:           c.Lease,
 		component:       c.Component,
 		auditing:        c.Auditing,
 		headscaleClient: c.HeadscaleClient,

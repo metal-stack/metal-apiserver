@@ -1060,20 +1060,28 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		return nil
 	}
 
-	log.Debug("set machine waiting flag to true")
-
-	err = r.setMachineWaitingFlag(ctx, machineID, true)
+	lease, err := r.s.lease.Acquire(ctx, "machine-wait-"+machineID)
 	if err != nil {
 		return err
 	}
 	defer func() {
+		if !lease.Release(context.Background()) {
+			log.Debug("lease was taken over by another wait stream, not resetting waiting flag")
+			return
+		}
+
 		log.Debug("set machine waiting flag to false")
 
-		err = r.setMachineWaitingFlag(context.Background(), machineID, false)
-		if err != nil {
+		if err := r.setMachineWaitingFlag(context.Background(), machineID, false); err != nil {
 			log.Error("unable to toggle machine waiting flag back to false", "error", err)
 		}
 	}()
+
+	log.Debug("set machine waiting flag to true")
+
+	if err = r.setMachineWaitingFlag(ctx, machineID, true); err != nil {
+		return err
+	}
 
 	changes, err := r.s.ds.Machine().Watch(ctx, machineID)
 	if err != nil {
@@ -1087,7 +1095,17 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 				return fmt.Errorf("stream was closed unexpectedly")
 			}
 
-			if change.New == nil || change.New.Allocation == nil {
+			if change.New == nil || change.New.Allocation == nil || change.New.PreAllocated {
+				// an old hanging wait stream might toggle this to false
+				// this should not happen with correctly configured keepalive on reverse-proxy,
+				// but it does not hurt to reinforce there's a stream client waiting here
+
+				if !change.New.Waiting {
+					if err := r.setMachineWaitingFlag(ctx, machineID, true); err != nil {
+						return err
+					}
+				}
+
 				continue
 			}
 
@@ -1133,6 +1151,11 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 			}
 
 			return nil
+
+		case <-lease.Lost():
+			log.Info("another wait stream took over for this machine, ending this one")
+
+			return errorutil.Aborted("another wait stream took over for machine %s", machineID)
 
 		case <-ctx.Done():
 			log.Debug("machine wait ended", "allocation", alloc)
