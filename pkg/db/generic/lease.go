@@ -90,7 +90,7 @@ func (l *Lease) Release(ctx context.Context) {
 		l.cancel()
 
 		_, err := l.table.Get(l.id).Replace(func(row r.Term) any {
-			return r.Branch(row.Eq(nil), nil, r.Branch(row.Field("holder").Eq(l.holder), nil, row))
+			return r.Branch(row.Field("holder").Default("").Eq(l.holder), nil, row)
 		}).RunWrite(l.ds.queryExecutor, r.RunOpts{Context: ctx})
 		if err != nil {
 			l.ds.log.Error("unable to release lease", "id", l.id, "error", err)
