@@ -75,6 +75,9 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	})
 
 	g.Go(func() error {
+		// asn leaking cannot be prevented with the current db model,
+		// this is best-effort and only works if machine networks could be set
+
 		m, err := r.UnscopedMachine().AdditionalMethods().get(ctx, machine.ID)
 		if err != nil {
 			return fmt.Errorf("unable to fetch machine %s: %w", machine.ID, err)
@@ -100,10 +103,6 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	})
 
 	if err := g.Wait(); err != nil {
-		releaseErr := r.releaseASN(ctx, machine.ID, asn)
-		if releaseErr != nil {
-			return fmt.Errorf("failed to release asn: %w; cleanup due to error %w", releaseErr, err)
-		}
 		return err
 	}
 
@@ -121,10 +120,6 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	}
 
 	if err := g.Wait(); err != nil {
-		releaseErr := r.releaseASN(ctx, machine.ID, asn)
-		if releaseErr != nil {
-			return fmt.Errorf("failed to release asn: %w; cleanup due to error %w", releaseErr, err)
-		}
 		return err
 	}
 
@@ -160,10 +155,6 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 		err = r.ds.Machine().Update(ctx, machine)
 		if err != nil {
-			releaseErr := r.releaseASN(ctx, machine.ID, asn)
-			if releaseErr != nil {
-				return fmt.Errorf("failed to release asn: %w; cleanup due to error %w", releaseErr, err)
-			}
 			return fmt.Errorf("error when allocating machine %q: %w", machine.ID, err)
 		}
 
@@ -172,10 +163,10 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 
 	err = r.queue.PushMetalHammerNotification(ctx, machine.ID, task.NotifyMetalHammerPayload{UUID: machine.Allocation.UUID})
 	if err != nil {
-		return err
+		r.log.Error("metal-hammer notification could not be pushed, database watch should notify the watch stream anyway", "error", err)
+	} else {
+		r.log.Debug("metal-hammer notification pushed after machine allocation")
 	}
-
-	r.log.Debug("metal-hammer notification pushed after machine allocation")
 
 	if r.testInjectProvisioningError {
 		return fmt.Errorf("testing toggle: triggering provisioning error despite everything worked out nicely")
@@ -558,28 +549,4 @@ func convertNTPServers(requestNTPServers []*apiv2.NTPServer) []metal.NTPServer {
 	}
 
 	return result
-}
-
-func (r *Store) releaseASN(ctx context.Context, machineID string, asn uint32) error {
-	m, err := r.UnscopedMachine().AdditionalMethods().get(ctx, machineID)
-	if err != nil {
-		return fmt.Errorf("unable to fetch machine %s for cleanup: %w", machineID, err)
-	}
-
-	if m.Allocation == nil {
-		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
-	}
-
-	if len(m.Allocation.MachineNetworks) == 0 {
-		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
-	}
-
-	idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
-		return pointer.SafeDeref(n).ASN == asn
-	})
-	if idx < 0 {
-		return r.UnscopedMachine().AdditionalMethods().releaseASN(ctx, asn)
-	}
-
-	return nil
 }
