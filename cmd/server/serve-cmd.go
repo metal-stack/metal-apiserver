@@ -160,7 +160,7 @@ func newServeCmd() *cli.Command {
 					Ipam:                  ipam,
 					Task:                  task,
 					Queue:                 queue,
-					Lease:                 lease.New(log, redisConfig.QueueClient, lease.Config{}),
+					Lease:                 lease.New(log, redisConfig.LeaseClient, lease.Config{}),
 					Component:             redisConfig.ComponentClient,
 					Auditing:              auditSearchBackend,
 					HeadscaleClient:       hc,
@@ -260,10 +260,10 @@ const (
 	redisDatabaseInvites      RedisDatabase = "invite"
 	redisDatabaseAsync        RedisDatabase = "async"
 	redisDatabaseComponent    RedisDatabase = "component"
+	redisDatabaseLease        RedisDatabase = "lease"
 )
 
 func createRedisClients(ctx context.Context, cmd *cli.Command, logger *slog.Logger) (*service.RedisConfig, error) {
-
 	token, _, err := createRedisClient(ctx, cmd, logger, redisDatabaseTokens)
 	if err != nil {
 		return nil, err
@@ -284,6 +284,10 @@ func createRedisClients(ctx context.Context, cmd *cli.Command, logger *slog.Logg
 	if err != nil {
 		return nil, err
 	}
+	_, leaseClient, err := createRedisClient(ctx, cmd, logger, redisDatabaseLease)
+	if err != nil {
+		return nil, err
+	}
 	return &service.RedisConfig{
 		TokenClient:     token,
 		RateLimitClient: rate,
@@ -291,6 +295,7 @@ func createRedisClients(ctx context.Context, cmd *cli.Command, logger *slog.Logg
 		AsyncClient:     async,
 		QueueClient:     queue,
 		ComponentClient: component,
+		LeaseClient:     leaseClient,
 	}, nil
 }
 
@@ -307,6 +312,8 @@ func createRedisClient(ctx context.Context, cmd *cli.Command, logger *slog.Logge
 		db = 3
 	case redisDatabaseComponent:
 		db = 4
+	case redisDatabaseLease:
+		db = 5
 	default:
 		return nil, nil, fmt.Errorf("invalid db name: %s", dbName)
 	}

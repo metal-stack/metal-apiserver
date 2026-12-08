@@ -48,6 +48,7 @@ func StartApiserver(t testing.TB, additionalTenants ...string) (log *slog.Logger
 			AsyncClient:     testStore.GetRedisClient(),
 			QueueClient:     testStore.GetValkeyClient(),
 			ComponentClient: testStore.GetValkeyClient(),
+			LeaseClient:     testStore.GetValkeyClient(),
 		},
 
 		AuditBackends:                       []auditing.Auditing{testStore.GetAuditBackend()},
