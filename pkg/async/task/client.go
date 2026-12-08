@@ -13,6 +13,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/errorutil"
+	metaluuid "github.com/metal-stack/metal-apiserver/pkg/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -231,7 +232,7 @@ func filterTasks(tasks []*asynq.TaskInfo, opts *ListOpts, now time.Time) []*asyn
 // the creation time. For task ids which are no UUIDv7 the latest of completion, last failure
 // and next processing time is taken. Active tasks without any of these are considered to be current.
 func taskTime(t *asynq.TaskInfo, now time.Time) time.Time {
-	if created, ok := uuidV7Time(t.ID); ok {
+	if created, ok := metaluuid.V7Time(t.ID); ok {
 		return created
 	}
 
@@ -330,21 +331,4 @@ func (c *Client) NewTask(payload TaskPayload, additionalOpts ...asynq.Option) (*
 	}
 
 	return taskInfo, nil
-}
-
-// uuidV7Time extracts the creation time from a UUIDv7, which is stored as unix milliseconds
-// in the most significant 48 bits.
-func uuidV7Time(id string) (time.Time, bool) {
-	u, err := uuid.Parse(id)
-	if err != nil {
-		return time.Time{}, false
-	}
-
-	if u[6]>>4 != 7 {
-		return time.Time{}, false
-	}
-
-	ms := int64(u[0])<<40 | int64(u[1])<<32 | int64(u[2])<<24 | int64(u[3])<<16 | int64(u[4])<<8 | int64(u[5])
-
-	return time.UnixMilli(ms), true
 }

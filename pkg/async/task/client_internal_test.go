@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"github.com/hibiken/asynq"
+	metaluuid "github.com/metal-stack/metal-apiserver/pkg/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -90,23 +91,6 @@ func Test_filterTasks(t *testing.T) {
 	}
 }
 
-func Test_uuidV7Time(t *testing.T) {
-	before := time.Now().Truncate(time.Millisecond)
-	id := uuid.NewV7().String()
-	after := time.Now()
-
-	created, ok := uuidV7Time(id)
-	require.True(t, ok)
-	require.False(t, created.Before(before), "%s is before %s", created, before)
-	require.False(t, created.After(after), "%s is after %s", created, after)
-
-	_, ok = uuidV7Time(uuid.NewV4().String())
-	require.False(t, ok)
-
-	_, ok = uuidV7Time("not-a-uuid")
-	require.False(t, ok)
-}
-
 // uuidV7At returns a uuidv7 with the given creation time.
 func uuidV7At(t *testing.T, ts time.Time) string {
 	t.Helper()
@@ -117,7 +101,7 @@ func uuidV7At(t *testing.T, ts time.Time) string {
 		u[i] = byte(ms >> (8 * (5 - i)))
 	}
 
-	created, ok := uuidV7Time(u.String())
+	created, ok := metaluuid.V7Time(u.String())
 	require.True(t, ok)
 	require.True(t, created.Equal(ts))
 
