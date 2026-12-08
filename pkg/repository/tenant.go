@@ -62,6 +62,10 @@ func (t *tenantRepository) CreateWithID(ctx context.Context, c *apiv2.TenantServ
 }
 
 func (t *tenantRepository) createWithID(ctx context.Context, c *apiv2.TenantServiceCreateRequest, id string, opts ...tenantCreateOpts) (*tenantEntity, error) {
+	if c == nil {
+		return nil, errorutil.InvalidArgument("tenant must be specified")
+	}
+
 	var creator string
 
 	for _, opt := range opts {

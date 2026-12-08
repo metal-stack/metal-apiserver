@@ -20,6 +20,7 @@ func NewServer(log *slog.Logger, store *repository.Store, redis *redis.Client) (
 				return min(time.Duration(n+1)*time.Second, 30*time.Second)
 			},
 			DelayedTaskCheckInterval: 200 * time.Millisecond,
+			TaskCheckInterval:        50 * time.Millisecond,
 			// Optionally specify multiple queues with different priority.
 			// Queues: map[string]int{
 			// 	"critical": 6,
