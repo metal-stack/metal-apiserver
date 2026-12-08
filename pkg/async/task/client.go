@@ -206,14 +206,14 @@ func (c *Client) List(opts *ListOpts) ([]*asynq.TaskInfo, error) {
 
 func filterTasks(tasks []*asynq.TaskInfo, opts *ListOpts, now time.Time) []*asynq.TaskInfo {
 	slices.SortStableFunc(tasks, func(a, b *asynq.TaskInfo) int {
-		return taskTime(b, now).Compare(taskTime(a, now))
+		return taskTime(b).Compare(taskTime(a))
 	})
 
 	if opts.Since != nil {
 		oldest := now.Add(-*opts.Since)
 		// tasks are sorted descending, so cut off at the first task which is too old
 		idx := slices.IndexFunc(tasks, func(t *asynq.TaskInfo) bool {
-			return taskTime(t, now).Before(oldest)
+			return taskTime(t).Before(oldest)
 		})
 		if idx >= 0 {
 			tasks = tasks[:idx]
@@ -229,25 +229,13 @@ func filterTasks(tasks []*asynq.TaskInfo, opts *ListOpts, now time.Time) []*asyn
 
 // taskTime returns the creation time of a task.
 // asynq does not record an enqueue time, but task ids are UUIDv7 (see NewTask) which contain
-// the creation time. For task ids which are no UUIDv7 the latest of completion, last failure
-// and next processing time is taken. Active tasks without any of these are considered to be current.
-func taskTime(t *asynq.TaskInfo, now time.Time) time.Time {
+// the creation time.
+func taskTime(t *asynq.TaskInfo) time.Time {
 	if created, ok := metaluuid.V7Time(t.ID); ok {
 		return created
 	}
 
-	var latest time.Time
-	for _, ts := range []time.Time{t.CompletedAt, t.LastFailedAt, t.NextProcessAt} {
-		if ts.After(latest) {
-			latest = ts
-		}
-	}
-
-	if latest.IsZero() && t.State == asynq.TaskStateActive {
-		return now
-	}
-
-	return latest
+	return time.Time{}
 }
 
 func (c *Client) listQueueTasks(queue string) ([]*asynq.TaskInfo, error) {

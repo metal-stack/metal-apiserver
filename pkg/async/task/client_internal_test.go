@@ -28,13 +28,12 @@ func Test_filterTasks(t *testing.T) {
 			{ID: created10m, State: asynq.TaskStateActive},
 			{ID: created3h, State: asynq.TaskStateRetry, LastFailedAt: now.Add(-time.Minute), NextProcessAt: now.Add(time.Minute)},
 			{ID: created1m, State: asynq.TaskStatePending, NextProcessAt: now.Add(-time.Minute)},
-			// no uuidv7, falls back to the latest timestamp of the task
-			{ID: "archived-1d", State: asynq.TaskStateArchived, LastFailedAt: now.Add(-24 * time.Hour)},
-			{ID: "active", State: asynq.TaskStateActive},
+			// no uuidv7, considered to be the oldest
+			{ID: "no-uuidv7", State: asynq.TaskStateActive, LastFailedAt: now.Add(-time.Minute)},
 		}
 	}
 
-	all := []string{"active", created1m, created10m, created2h, created3h, "archived-1d"}
+	all := []string{created1m, created10m, created2h, created3h, "no-uuidv7"}
 
 	tests := []struct {
 		name string
@@ -49,7 +48,7 @@ func Test_filterTasks(t *testing.T) {
 		{
 			name: "count",
 			opts: &ListOpts{Count: new(uint32(2))},
-			want: []string{"active", created1m},
+			want: []string{created1m, created10m},
 		},
 		{
 			name: "count larger than result",
@@ -59,17 +58,17 @@ func Test_filterTasks(t *testing.T) {
 		{
 			name: "since",
 			opts: &ListOpts{Since: new(150 * time.Minute)},
-			want: []string{"active", created1m, created10m, created2h},
+			want: []string{created1m, created10m, created2h},
 		},
 		{
 			name: "since fires before count",
 			opts: &ListOpts{Since: new(time.Hour), Count: new(uint32(5))},
-			want: []string{"active", created1m, created10m},
+			want: []string{created1m, created10m},
 		},
 		{
 			name: "count fires before since",
 			opts: &ListOpts{Since: new(48 * time.Hour), Count: new(uint32(1))},
-			want: []string{"active"},
+			want: []string{created1m},
 		},
 		{
 			name: "count zero",
