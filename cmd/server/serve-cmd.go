@@ -18,6 +18,7 @@ import (
 
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
 	ipamv1connect "github.com/metal-stack/go-ipam/api/v1/apiv1connect"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -159,6 +160,7 @@ func newServeCmd() *cli.Command {
 					Ipam:                  ipam,
 					Task:                  task,
 					Queue:                 queue,
+					Lease:                 lease.New(log, redisConfig.QueueClient, lease.Config{}),
 					Component:             redisConfig.ComponentClient,
 					Auditing:              auditSearchBackend,
 					HeadscaleClient:       hc,

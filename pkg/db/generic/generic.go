@@ -65,8 +65,6 @@ type (
 		Lock(ctx context.Context, key string, opts ...lockOpt) error
 		Unlock(ctx context.Context, key string, opts ...lockOpt)
 
-		AcquireLease(ctx context.Context, id string) (*Lease, error)
-
 		Version(ctx context.Context) (string, error)
 
 		GetTableNames() []string

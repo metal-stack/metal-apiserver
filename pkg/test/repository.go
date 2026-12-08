@@ -13,6 +13,7 @@ import (
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/go-ipam/api/v1/apiv1connect"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -251,6 +252,7 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 		Ipam:                  ipam,
 		Task:                  task,
 		Queue:                 queue,
+		Lease:                 lease.New(log, vc, lease.Config{}),
 		Component:             vc, // Use same valkey instance as queue for tests
 		Auditing:              auditingBackend,
 		HeadscaleClient:       hc,

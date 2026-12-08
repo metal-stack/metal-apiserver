@@ -1,4 +1,4 @@
-package generic_test
+package lease_test
 
 import (
 	"log/slog"
@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	"github.com/stretchr/testify/require"
 )
@@ -17,15 +18,15 @@ func Test_lease(t *testing.T) {
 		ctx = t.Context()
 	)
 
-	ds, _, rethinkCloser := test.StartRethink(t, log)
-	defer func() {
-		rethinkCloser()
-	}()
+	_, vc, _, closer := test.StartValkey(t)
+	defer closer()
 
-	first, err := ds.AcquireLease(ctx, "test")
+	c := lease.New(log, vc, lease.Config{TTL: 2 * time.Second, RenewInterval: 50 * time.Millisecond})
+
+	first, err := c.Acquire(ctx, "test")
 	require.NoError(t, err)
 
-	other, err := ds.AcquireLease(ctx, "other")
+	other, err := c.Acquire(ctx, "other")
 	require.NoError(t, err)
 
 	select {
@@ -34,7 +35,7 @@ func Test_lease(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	second, err := ds.AcquireLease(ctx, "test")
+	second, err := c.Acquire(ctx, "test")
 	require.NoError(t, err)
 
 	select {
@@ -43,7 +44,7 @@ func Test_lease(t *testing.T) {
 		t.Fatal("first lease was not lost after second acquisition")
 	}
 
-	first.Release(ctx)
+	require.False(t, first.Release(ctx))
 
 	select {
 	case <-second.Lost():
@@ -53,12 +54,32 @@ func Test_lease(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
-	second.Release(ctx)
-	other.Release(ctx)
+	require.True(t, second.Release(ctx))
+	require.True(t, other.Release(ctx))
 
 	select {
 	case <-second.Lost():
 		t.Fatal("own release must not signal lost")
 	case <-time.After(300 * time.Millisecond):
 	}
+}
+
+func Test_lease_expires(t *testing.T) {
+	t.Parallel()
+	var (
+		log = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		ctx = t.Context()
+	)
+
+	_, vc, _, closer := test.StartValkey(t)
+	defer closer()
+
+	c := lease.New(log, vc, lease.Config{TTL: time.Second, RenewInterval: time.Hour})
+
+	l, err := c.Acquire(ctx, "test")
+	require.NoError(t, err)
+
+	time.Sleep(1500 * time.Millisecond)
+
+	require.False(t, l.Release(ctx))
 }
