@@ -105,6 +105,11 @@ func Initialize(ctx context.Context, log *slog.Logger, opts r.ConnectOpts, dsOpt
 		return nil, fmt.Errorf("cannot create shared mutex table: %w", err)
 	}
 
+	err = ds.createTable(ctx, leaseTableName)
+	if err != nil {
+		return nil, fmt.Errorf("cannot create lease table: %w", err)
+	}
+
 	for _, tableName := range ds.tableNames {
 		if err := ds.createTable(ctx, tableName); err != nil {
 			return nil, fmt.Errorf("cannot create %s table: %w", tableName, err)

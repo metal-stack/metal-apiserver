@@ -1060,6 +1060,12 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		return nil
 	}
 
+	lease, err := r.s.ds.AcquireLease(ctx, "machine-wait-"+machineID)
+	if err != nil {
+		return err
+	}
+	defer lease.Release(context.Background())
+
 	log.Debug("set machine waiting flag to true")
 
 	err = r.setMachineWaitingFlag(ctx, machineID, true)
@@ -1067,6 +1073,13 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		return err
 	}
 	defer func() {
+		select {
+		case <-lease.Lost():
+			log.Debug("lease was taken over by another wait stream, not resetting waiting flag")
+			return
+		default:
+		}
+
 		log.Debug("set machine waiting flag to false")
 
 		err = r.setMachineWaitingFlag(context.Background(), machineID, false)
@@ -1143,6 +1156,11 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 			}
 
 			return nil
+
+		case <-lease.Lost():
+			log.Info("another wait stream took over for this machine, ending this one")
+
+			return errorutil.Aborted("another wait stream took over for machine %s", machineID)
 
 		case <-ctx.Done():
 			log.Debug("machine wait ended", "allocation", alloc)
