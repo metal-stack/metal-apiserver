@@ -24,7 +24,7 @@ const (
 	defaultTaskWatchPollInterval = 100 * time.Millisecond
 
 	// unfortunately, this is internal in asynq
-	defaultQueueName = "default"
+	DefaultQueueName = "default"
 )
 
 var (
@@ -204,7 +204,7 @@ func (c *Client) watchTask(ctx context.Context, cfg *WatchConfig, queue, id stri
 
 func (c *Client) ListActiveTasks(queue *string, taskType TaskType) ([]*asynq.TaskInfo, error) {
 	if queue == nil {
-		queue = new(defaultQueueName)
+		queue = new(DefaultQueueName)
 	}
 
 	infos, err := listAll(*queue, c.inspector.ListActiveTasks)

@@ -179,7 +179,7 @@ func TestClient_Informers(t *testing.T) {
 		c   = task.NewClient(log, rc)
 	)
 
-	task, err := c.NewTask(&task.MachineDecommissionPayload{
+	newTask, err := c.NewTask(&task.MachineDecommissionPayload{
 		UUID:           "machine-uuid",
 		AllocationUUID: "allocation-uuid",
 	})
@@ -189,7 +189,7 @@ func TestClient_Informers(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, qs)
 
-	taskInfo, err := c.GetTaskInfo("default", task.ID)
+	taskInfo, err := c.GetTaskInfo(task.DefaultQueueName, newTask.ID)
 	require.NoError(t, err)
 	require.NotNil(t, taskInfo)
 
