@@ -1087,7 +1087,17 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 				return fmt.Errorf("stream was closed unexpectedly")
 			}
 
-			if change.New == nil || change.New.Allocation == nil {
+			if change.New == nil || change.New.Allocation == nil || change.New.PreAllocated {
+				// an old hanging wait stream might toggle this to false
+				// this should not happen with correctly configured keepalive on reverse-proxy,
+				// but it does not hurt to reinforce there's a stream client waiting here
+
+				if !change.New.Waiting {
+					if err := r.setMachineWaitingFlag(ctx, machineID, true); err != nil {
+						return err
+					}
+				}
+
 				continue
 			}
 
