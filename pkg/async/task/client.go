@@ -13,6 +13,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/errorutil"
+	metaluuid "github.com/metal-stack/metal-apiserver/pkg/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -224,14 +225,32 @@ func (c *Client) ListActiveTasks(queue *string, taskType TaskType) ([]*asynq.Tas
 	return res, nil
 }
 
-func (c *Client) List(queue *string) ([]*asynq.TaskInfo, error) {
-	if queue != nil {
-		return c.listQueueTasks(*queue)
+// ListOpts restricts the result of a task list.
+type ListOpts struct {
+	// Queue limits the result to tasks of the given queue, all queues are considered if nil.
+	Queue *string
+	// Count limits the result to the given amount of the most recent tasks.
+	Count *uint32
+	// Since limits the result to tasks which are not older than the given duration from now.
+	Since *time.Duration
+}
+
+// List returns the tasks matching the given options, sorted from newest to oldest.
+// If count and since are both given, whichever condition fires first restricts the result.
+func (c *Client) List(opts *ListOpts) ([]*asynq.TaskInfo, error) {
+	if opts == nil {
+		opts = &ListOpts{}
 	}
 
-	queues, err := c.GetQueues()
-	if err != nil {
-		return nil, err
+	var queues []string
+	if opts.Queue != nil {
+		queues = []string{*opts.Queue}
+	} else {
+		var err error
+		queues, err = c.GetQueues()
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var tasks []*asynq.TaskInfo
@@ -245,7 +264,41 @@ func (c *Client) List(queue *string) ([]*asynq.TaskInfo, error) {
 		tasks = append(tasks, ts...)
 	}
 
-	return tasks, nil
+	return filterTasks(tasks, opts, time.Now()), nil
+}
+
+func filterTasks(tasks []*asynq.TaskInfo, opts *ListOpts, now time.Time) []*asynq.TaskInfo {
+	slices.SortStableFunc(tasks, func(a, b *asynq.TaskInfo) int {
+		return taskTime(b).Compare(taskTime(a))
+	})
+
+	if opts.Since != nil {
+		oldest := now.Add(-*opts.Since)
+		// tasks are sorted descending, so cut off at the first task which is too old
+		idx := slices.IndexFunc(tasks, func(t *asynq.TaskInfo) bool {
+			return taskTime(t).Before(oldest)
+		})
+		if idx >= 0 {
+			tasks = tasks[:idx]
+		}
+	}
+
+	if opts.Count != nil && int(*opts.Count) < len(tasks) {
+		tasks = tasks[:*opts.Count]
+	}
+
+	return tasks
+}
+
+// taskTime returns the creation time of a task.
+// asynq does not record an enqueue time, but task ids are UUIDv7 (see NewTask) which contain
+// the creation time.
+func taskTime(t *asynq.TaskInfo) time.Time {
+	if created, ok := metaluuid.V7Time(t.ID); ok {
+		return created
+	}
+
+	return time.Time{}
 }
 
 func (c *Client) listQueueTasks(queue string) ([]*asynq.TaskInfo, error) {
