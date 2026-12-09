@@ -93,6 +93,9 @@ type (
 	testOptRenewCertBeforeExpiration struct {
 		renew *time.Duration
 	}
+	testOptInjectProvisioningError struct {
+		inject bool
+	}
 )
 
 // WithPostgres if set to true a postgres database container is started, defaults to false.
@@ -142,6 +145,12 @@ func WithRenewCertBeforeExpiration(renew *time.Duration) *testOptRenewCertBefore
 	}
 }
 
+func WithInjectProvisioningError(inject bool) *testOptInjectProvisioningError {
+	return &testOptInjectProvisioningError{
+		inject: inject,
+	}
+}
+
 func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, func()) {
 	lvl := slog.LevelDebug
 	if os.Getenv("CI") != "" {
@@ -154,6 +163,8 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 		withRethink    = true
 		withHeadscale  = false
 		withContainers = true
+
+		withInjectProvisioningError = false
 
 		providerTenant            = DefaultProviderTenant
 		renewCertBeforeExpiration *time.Duration
@@ -176,6 +187,8 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 			providerTenant = o.t
 		case *testOptRenewCertBeforeExpiration:
 			renewCertBeforeExpiration = o.renew
+		case *testOptInjectProvisioningError:
+			withInjectProvisioningError = o.inject
 		default:
 			t.Errorf("unsupported test option: %T", o)
 		}
@@ -262,6 +275,7 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 			ProviderTenant: providerTenant,
 			Issuer:         TokenIssuer,
 		},
+		TestInjectProvisioningError: withInjectProvisioningError,
 	}
 
 	repo := repository.New(config)
