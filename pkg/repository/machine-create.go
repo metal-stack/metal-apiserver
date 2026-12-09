@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -33,7 +32,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	fsl, err := r.FilesystemLayout().AdditionalMethods().get(ctx, payload.FSL)
 	if err != nil {
 		if errorutil.IsNotFound(err) {
-			return fmt.Errorf("fsl %q disappeared during allocation, %w: %w", payload.FSL, asynq.SkipRetry, err)
+			return errorutil.FailedPrecondition("fsl %q disappeared during machine allocation", payload.FSL)
 		}
 
 		return err
@@ -47,7 +46,7 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 	// unfortunately, this check cannot be done earlier because only here it turns out if the fsl really matches the machine spec or not
 	err = fsl.Matches(machine.Hardware)
 	if err != nil {
-		return fmt.Errorf("the requested fsl %q does not match for machine candidate %q, %w: %w", fsl.ID, machine.ID, asynq.SkipRetry, err)
+		return errorutil.FailedPrecondition("the requested fsl %q does not match for machine candidate %q: %w", fsl.ID, machine.ID, err)
 	}
 
 	var (
@@ -195,11 +194,15 @@ func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *
 			Waiting: new(true),
 		}))
 		if err != nil {
+			if errorutil.IsNotFound(err) {
+				return nil, errorutil.FailedPrecondition("machine %q is not in waiting state", *spec.UUID)
+			}
+
 			return nil, fmt.Errorf("unable to find machine from machine allocation in waiting state: %w", err)
 		}
 
 		if machine.Allocation != nil && machine.Allocation.UUID != spec.AllocationUUID {
-			return nil, fmt.Errorf("the machine already gets provisioned by another provisioning task")
+			return nil, errorutil.FailedPrecondition("machine %q already gets provisioned by another provisioning task", *spec.UUID)
 		}
 
 		machine.PreAllocated = true
@@ -261,7 +264,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 		return nil, err
 	}
 	if len(candidates) == 0 {
-		return nil, errors.New("no machine candidate available")
+		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
 	// TODO check with a waiting and crashing metal-hammer if the machine does not stay in waiting for longer
@@ -404,11 +407,11 @@ func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineU
 		if !errorutil.IsNotFound(err) {
 			return nil, err
 		}
-		return nil, fmt.Errorf("the specified network %q was freed during machine allocation, %w: %w", spec.ID, asynq.SkipRetry, err)
+		return nil, errorutil.FailedPrecondition("the specified network %q was freed during machine allocation", spec.ID)
 	}
 
 	if nw.ProjectID != "" && nw.ProjectID != project {
-		return nil, fmt.Errorf("the specified network %q was freed during machine allocation, %w: %w", spec.ID, asynq.SkipRetry, err)
+		return nil, errorutil.FailedPrecondition("the specified network %q was freed during machine allocation", spec.ID)
 	}
 
 	if len(spec.IPs) == 0 {
@@ -456,11 +459,11 @@ func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineU
 			if !errorutil.IsNotFound(err) {
 				return nil, err
 			}
-			return nil, fmt.Errorf("the specified ip %q was freed during machine allocation, %w: %w", ipAddress, asynq.SkipRetry, err)
+			return nil, errorutil.FailedPrecondition("the specified ip %q was freed during machine allocation", ipAddress)
 		}
 
 		if ip.ProjectID != project {
-			return nil, fmt.Errorf("the specified ip %q was freed during machine allocation, %w: %w", ipAddress, asynq.SkipRetry, err)
+			return nil, errorutil.FailedPrecondition("the specified ip %q was freed during machine allocation", ipAddress)
 		}
 
 		if ip.HasMachineId(machineUUID) {
