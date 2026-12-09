@@ -171,8 +171,12 @@ func (r *sizeImageConstraintRepository) sizeImageConstraintFilters(filter generi
 
 func (r sizeImageConstraintRepository) Try(ctx context.Context, req *apiv2.SizeImageConstraintServiceTryRequest) error {
 	sic, err := r.get(ctx, req.Size)
-	if err != nil {
+	if err != nil && !errorutil.IsNotFound(err) {
 		return err
+	}
+
+	if err != nil && errorutil.IsNotFound(err) {
+		return nil
 	}
 
 	size, err := r.s.ds.Size().Get(ctx, req.Size)
