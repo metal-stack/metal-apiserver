@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"time"
 
+	"connectrpc.com/connect"
+
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/repository"
@@ -35,7 +37,12 @@ func NewServer(log *slog.Logger, store *repository.Store, redis *redis.Client) (
 	mux := asynq.NewServeMux()
 	mux.HandleFunc(string(task.TypeIpDelete), store.IpDeleteHandleFn)
 	mux.HandleFunc(string(task.TypeNetworkDelete), store.NetworkDeleteHandleFn)
-	mux.HandleFunc(string(task.TypeMachineProvision), store.MachineProvisionHandleFn)
+	mux.HandleFunc(string(task.TypeMachineProvision), task.HandleWithConnectErr(
+		store.MachineProvisionHandleFn,
+		connect.CodeInvalidArgument,
+		connect.CodeFailedPrecondition,
+		connect.CodeResourceExhausted,
+	))
 	mux.HandleFunc(string(task.TypeMachineDelete), store.MachineDeleteHandleFn)
 	mux.HandleFunc(string(task.TypeMachineDecommission), store.MachineDecommissionHandleFn)
 	mux.HandleFunc(string(task.TypeMachineBMCCommand), store.MachineBMCCommandHandleFn)

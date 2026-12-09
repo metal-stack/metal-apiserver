@@ -186,6 +186,12 @@ func (c *Client) watchTask(ctx context.Context, cfg *WatchConfig, queue, id stri
 			}
 
 			if info.State == asynq.TaskStateArchived || info.State == asynq.TaskStateCompleted {
+				if info.State == asynq.TaskStateArchived {
+					if taskErr := errorFromResult(info); taskErr != nil {
+						return nil, taskErr
+					}
+				}
+
 				return nil, errorutil.Internal("task %q of type %q reached state %q instead of one of expected states %q, last error: %s", info.ID, info.Type, info.State.String(), finalStatesString, info.LastErr)
 			}
 
