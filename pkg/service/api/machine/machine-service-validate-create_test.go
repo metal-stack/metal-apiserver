@@ -800,6 +800,7 @@ func Test_machineServiceServer_ValidateCreateMachine(t *testing.T) {
 			want: nil,
 		},
 		{
+
 			name: "machine with private network and reservations",
 			req:  nil, // set below
 			createRequestFn: func() (*apiv2.MachineServiceCreateRequest, error) {

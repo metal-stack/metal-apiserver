@@ -60,7 +60,7 @@ func StartApiserver(t testing.TB, additionalTenants ...string) (log *slog.Logger
 		OIDCClientSecret:                    "oidc-client-secret",
 		OIDCDiscoveryURL:                    discoveryURL,
 		ProviderTenant:                      providerTenant,
-		MaxRequestsPerMinuteToken:           100,
+		MaxRequestsPerMinuteToken:           100000,
 		MaxRequestsPerMinuteUnauthenticated: 100,
 		HeadscaleClient:                     hc,
 		ComponentExpiration:                 time.Hour,

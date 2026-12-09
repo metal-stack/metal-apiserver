@@ -9,6 +9,7 @@ import (
 	"github.com/metal-stack/api/go/enum"
 	"github.com/metal-stack/api/go/errorutil"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 )
 
 const (
@@ -19,6 +20,7 @@ const (
 	TypeMachineBMCCommand            TaskType = "machine:bmc-command"
 	TypeMachineInstallationSucceeded TaskType = "machine:installation-succeeded"
 	TypeMachineRegister              TaskType = "machine:register"
+	TypeMachineProvision             TaskType = "machine:provision"
 )
 
 type (
@@ -95,6 +97,43 @@ type (
 		// UUID of the machine which was allocated and trigger the machine installation by the metal-hammer
 		UUID string `json:"uuid,omitempty"`
 	}
+
+	MachineProvisionPayload struct {
+		AllocationUUID string
+
+		// UUID of the machine which is about to be provisioned
+		UUID        *string    `json:"uuid,omitempty"`
+		MachineRole metal.Role `json:"role"`
+
+		FirewallRules *metal.FirewallRules `json:"firewall_rules,omitempty"`
+		DNSServers    metal.DNSServers     `json:"dns_servers,omitempty"`
+		NTPServers    metal.NTPServers     `json:"ntp_servers,omitempty"`
+
+		ImageID string `json:"image_id"`
+		Creator string `json:"creator"`
+
+		Partition string `json:"partition_id"`
+		Project   string `json:"project_id"`
+		Size      string `json:"size_id"`
+		FSL       string `json:"fsl_id"`
+
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Hostname    string `json:"hostname"`
+
+		SSHPubKeys []string `json:"ssh_pub_keys,omitempty"`
+		UserData   string   `json:"userdata"`
+
+		Labels          map[string]string `json:"labels,omitempty"`
+		PlacementLabels map[string]string `json:"placement_labels,omitempty"`
+
+		Networks []*MachineProvisionNetwork `json:"networks,omitempty"`
+	}
+
+	MachineProvisionNetwork struct {
+		ID  string   `json:"id"`
+		IPs []string `json:"ips,omitempty"`
+	}
 )
 
 func (p *IPDeletePayload) Type() TaskType {
@@ -123,6 +162,10 @@ func (p *MachineInstallationSucceededPayload) Type() TaskType {
 
 func (p *MachineRegisterPayload) Type() TaskType {
 	return TypeMachineRegister
+}
+
+func (p *MachineProvisionPayload) Type() TaskType {
+	return TypeMachineProvision
 }
 
 func NewBMCCommandPayload(machineUUID, partition string, command apiv2.MachineBMCCommand) (*MachineBMCCommandPayload, error) {

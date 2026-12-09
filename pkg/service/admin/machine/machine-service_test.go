@@ -15,6 +15,7 @@ import (
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
+	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	sc "github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
@@ -408,7 +409,7 @@ func Test_machineServiceServer_BMCCommand(t *testing.T) {
 			}
 
 			if tt.want != nil {
-				task, err := m.repo.Task().GetTaskInfo("default", got.TaskId)
+				task, err := m.repo.Task().GetTaskInfo(task.DefaultQueueName, got.TaskId)
 				require.NoError(t, err)
 				require.Equal(t, asynq.TaskStateCompleted, task.State)
 				require.Contains(t, string(task.Payload), "boot-from-disk")

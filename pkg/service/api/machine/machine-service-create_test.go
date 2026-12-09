@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
@@ -14,22 +15,11 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	sc "github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
 	"github.com/metal-stack/metal-apiserver/pkg/token"
+	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
 )
-
-// TODO:
-// - convert to datacenter asserters
-// - convert impl or rollback to asynq task
-// - [x] allocation with error injection
-// - [x] assert acquired ips have proper tags
-// - [x] assert firewalls have vpn
-// - [x] test with reservations
-// - [x] test with size-image-constraints
-// - [x] write e2e tests
-// - [x] allocate 100 machines in parallel
-// - [x] try parallel allocation
 
 func Test_machineServiceServer_CreateMachine(t *testing.T) {
 	t.Parallel()
@@ -448,7 +438,7 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 				return &apiv2.MachineServiceCreateResponse{
 					Machine: &apiv2.Machine{
 						Meta: &apiv2.Meta{
-							Generation: 1,
+							Generation: 2,
 							Labels: &apiv2.Labels{
 								Labels: map[string]string{
 									"machine.metal-stack.io/chassis":             "chassis-123",
@@ -570,7 +560,7 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 				return &apiv2.MachineServiceCreateResponse{
 					Machine: &apiv2.Machine{
 						Meta: &apiv2.Meta{
-							Generation: 1,
+							Generation: 2,
 							Labels: &apiv2.Labels{
 								Labels: map[string]string{
 									"machine.metal-stack.io/network.primary.asn": "4210000020",
@@ -715,7 +705,7 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 					for _, ip := range nw.Ips {
 						apiip, err := dc.GetTestStore().Store.IP(ms.Allocation.Project).Get(ctx, metal.CreateNamespacedIPAddress(apinw.Namespace, ip))
 						require.NoError(t, err)
-						machineID, ok := apiip.Meta.Labels.Labels[tag.MachineID]
+						machineID, ok := pointer.SafeDeref(apiip.Meta.Labels).Labels[tag.MachineID]
 						require.True(t, ok)
 						require.Equal(t, ms.Uuid, machineID)
 					}
@@ -724,6 +714,9 @@ func Test_machineServiceServer_CreateMachine(t *testing.T) {
 				want := tt.want(dc)
 				if diff := cmp.Diff(
 					want, got,
+					cmpopts.SortSlices(func(a, b *apiv2.MachineNetwork) bool {
+						return a.NetworkType.Enum().String() < b.NetworkType.Enum().String()
+					}),
 					protocmp.Transform(),
 					protocmp.IgnoreFields(
 						&apiv2.Meta{}, "created_at", "updated_at",

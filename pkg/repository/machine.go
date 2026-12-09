@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/issues"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
 	"github.com/metal-stack/metal-apiserver/pkg/token"
+	metalcommon "github.com/metal-stack/metal-lib/pkg/metal"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -167,24 +169,212 @@ func (r *machineRepository) matchScope(machine *metal.Machine) bool {
 }
 
 func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServiceCreateRequest) (*metal.Machine, error) {
-	result, err := r.allocateMachine(ctx, req)
-	if err != nil {
-		if result != nil {
-			// FIXME migrate the whole mechanism of allocating to a task and roll back there on error
-			r.rollback(ctx, result.rollbackEntities)
+	const (
+		defaultHostname = "metal"
+	)
+
+	var (
+		allocationUUID = uuid.NewV7().String()
+		role           = metal.RoleMachine
+		imageID        = req.Image
+		sizeID         = pointer.SafeDeref(req.Size)
+		partitionID    = pointer.SafeDeref(req.Partition)
+		creator        string
+		fsl            *metal.FilesystemLayout
+		fwrules        *metal.FirewallRules
+	)
+
+	// figure out creator
+	tok, ok := token.TokenFromContext(ctx)
+	if ok {
+		creator = tok.User
+	} else {
+		return nil, errorutil.Unauthenticated("unable to get user from context")
+	}
+
+	// allocation of a specific machine is requested, therefore size and partition are not given, fetch them
+	if req.Uuid != nil {
+		m, err := r.s.ds.Machine().Get(ctx, *req.Uuid)
+		if err != nil {
+			return nil, err
 		}
 
-		return nil, err
+		sizeID = m.SizeID
+		partitionID = m.PartitionID
 	}
 
-	machine := result.machine
+	// resolving metal image version: if image is given full-qualified classification, nothing has to be done
+	_, imageVersion, err := metalcommon.GetOsAndSemverFromImage(imageID)
+	if err != nil {
+		return nil, err
+	}
+	if imageVersion.Patch() == 0 {
+		image, err := r.s.Image().AdditionalMethods().GetMostRecentImageFor(ctx, &apiv2.ImageServiceLatestRequest{
+			Os:             req.Image,
+			Classification: apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED.Enum(),
+		})
+		if err != nil {
+			if errorutil.IsNotFound(err) {
+				return nil, errorutil.InvalidArgument("no latest image version found for %q which has status %q", req.Image, apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED.String())
+			}
+			return nil, err
+		}
+		imageID = image.Id
+	}
 
-	err = r.s.queue.PushMetalHammerNotification(ctx, machine.ID, task.NotifyMetalHammerPayload{UUID: machine.Allocation.UUID})
+	if req.FilesystemLayout == nil {
+		var fsls metal.FilesystemLayouts
+
+		fsls, err := r.s.ds.FilesystemLayout().List(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		fsl, err = fsls.From(sizeID, imageID)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		fsl, err = r.s.ds.FilesystemLayout().Get(ctx, *req.FilesystemLayout)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if req.AllocationType == apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_FIREWALL {
+		role = metal.RoleFirewall
+	}
+
+	if req.FirewallSpec != nil && req.FirewallSpec.FirewallRules != nil {
+		fwr, err := r.convertFirewallRulesToInternal(req.FirewallSpec.FirewallRules)
+		if err != nil {
+			return nil, err
+		}
+
+		fwrules = fwr
+	}
+
+	partition, err := r.s.ds.Partition().Get(ctx, partitionID)
 	if err != nil {
 		return nil, err
 	}
 
-	return machine, nil
+	var (
+		dnsServers = partition.DNSServers
+		ntpServers = partition.NTPServers
+	)
+
+	// DNS and NTP Servers from request have precedence
+	if len(req.DnsServers) != 0 {
+		dnsServers = convertDNSServers(req.DnsServers)
+	}
+	if len(req.NtpServers) != 0 {
+		ntpServers = convertNTPServers(req.NtpServers)
+	}
+
+	var (
+		labels          map[string]string
+		placementLabels map[string]string
+	)
+
+	if req.PlacementLabels != nil {
+		placementLabels = req.PlacementLabels.Labels
+	}
+
+	if req.Labels != nil && req.Labels.Labels != nil {
+		labels = req.Labels.Labels
+	}
+
+	networks, err := r.convertAllocationNetworks(ctx, req.Networks, partitionID, role)
+	if err != nil {
+		return nil, fmt.Errorf("unable to convert allocation networks: %w", err)
+	}
+
+	info, err := r.s.task.NewTask(&task.MachineProvisionPayload{
+		AllocationUUID:  allocationUUID,
+		UUID:            req.Uuid,
+		ImageID:         imageID,
+		Creator:         creator,
+		Name:            req.Name,
+		Description:     pointer.SafeDeref(req.Description),
+		Hostname:        pointer.SafeDerefOrDefault(req.Hostname, defaultHostname),
+		UserData:        pointer.SafeDeref(req.Userdata),
+		SSHPubKeys:      req.SshPublicKeys,
+		MachineRole:     role,
+		FirewallRules:   fwrules,
+		DNSServers:      dnsServers,
+		NTPServers:      ntpServers,
+		Partition:       partitionID,
+		Project:         req.Project,
+		Size:            sizeID,
+		FSL:             fsl.ID,
+		Labels:          labels,
+		PlacementLabels: placementLabels,
+		Networks:        networks,
+	}, asynq.Deadline(time.Now().Add(15*time.Second)), asynq.MaxRetry(5))
+	if err != nil {
+		return nil, err
+	}
+
+	r.s.log.Info("machine create enqueued, polling for completion", "info", info)
+
+	_, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{Timeout: new(15 * time.Second)}, info.Queue, info.ID)
+	if err == nil {
+		r.s.log.Info("machine creation succeeded", "allocation-uuid", allocationUUID)
+		return r.find(ctx, &apiv2.MachineQuery{Allocation: &apiv2.MachineAllocationQuery{Uuid: new(allocationUUID)}})
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+
+		// maybe the user cancelled the request, we can now wait independently for the outcome
+		updatedInfo, err := r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+			Timeout: new(time.Duration(0)),
+		}, info.Queue, info.ID)
+		if err != nil {
+			r.s.log.Error("unable to wait until task completion, resources potentially leaked during allocation", "info", info, "error", err)
+			return
+		}
+
+		if updatedInfo.State != asynq.TaskStateArchived {
+			// everything worked out fine
+			return
+		}
+
+		r.s.log.Warn("failed machine provisioning, trying to decommission leaked resources", "info", updatedInfo)
+
+		decommissionInfo, err := r.s.UnscopedMachine().AdditionalMethods().enqueueDecommissionResources(ctx, allocationUUID)
+		if err != nil {
+			if errorutil.IsNotFound(err) {
+				r.s.log.Info("no machine holds the failed allocation, nothing to roll back", "info", updatedInfo)
+				return
+			}
+
+			r.s.log.Error("unable to enqueue decommission task, resources potentially leaked during allocation", "info", updatedInfo, "error", err)
+			return
+		}
+
+		decommissionInfo, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+			Timeout: new(time.Duration(0)),
+		}, decommissionInfo.Queue, decommissionInfo.ID)
+		if err != nil {
+			r.s.log.Error("unable to wait until failed machine provisioning decommission task completion, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
+			return
+		}
+
+		if decommissionInfo.State != asynq.TaskStateArchived {
+			r.s.log.Info("failed machine provisioning decommission task completed", "info", decommissionInfo, "error", err)
+		} else {
+			r.s.log.Error("failed machine provisioning decommission task failed, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
+		}
+	}()
+
+	if errors.Is(err, task.ErrTaskIsStillRunning) {
+		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	}
+
+	return nil, err
 }
 
 func (r *machineRepository) update(ctx context.Context, m *metal.Machine, req *apiv2.MachineServiceUpdateRequest) (*metal.Machine, error) {
@@ -210,6 +400,26 @@ func (r *machineRepository) update(ctx context.Context, m *metal.Machine, req *a
 func (r *machineRepository) delete(ctx context.Context, m *metal.Machine) (*deleteInfo, error) {
 	if r.scope != nil {
 		return nil, errorutil.FailedPrecondition("machines can only be deleted unscoped")
+	}
+
+	activeTasks, err := r.s.Task().ListActiveTasks(nil, task.TypeMachineProvision)
+	if err != nil {
+		return nil, errorutil.NewInternal(err)
+	}
+
+	for _, activeTask := range activeTasks {
+		payload, err := task.DecodePayload[*task.MachineProvisionPayload](activeTask.Payload)
+		if err != nil {
+			return nil, errorutil.Internal("unable to decode active task payload: %w", err)
+		}
+
+		if payload.AllocationUUID != m.Allocation.UUID {
+			continue
+		}
+
+		if err := r.s.Task().CancelTask(ctx, activeTask.Queue, activeTask.ID); err != nil {
+			return nil, errorutil.FailedPrecondition("unable to delete machine because it is still in provisioning state: %w", err)
+		}
 	}
 
 	info, err := r.s.task.NewTask(&task.MachineDeletePayload{
@@ -252,6 +462,53 @@ func (r *machineRepository) list(ctx context.Context, rq *apiv2.MachineQuery) ([
 	return machines, nil
 }
 
+func (r *machineRepository) convertAllocationNetworks(ctx context.Context, networks []*apiv2.MachineAllocationNetwork, partition string, role metal.Role) ([]*task.MachineProvisionNetwork, error) {
+	var (
+		specNetworks []*task.MachineProvisionNetwork
+	)
+
+	for _, networkSpec := range networks {
+		network, err := r.s.ds.Network().Get(ctx, networkSpec.Network)
+		if err != nil {
+			return nil, err
+		}
+
+		n := &task.MachineProvisionNetwork{
+			ID:  network.ID,
+			IPs: nil,
+		}
+
+		for _, allocationIP := range networkSpec.Ips {
+			_, err := r.s.ds.IP().Get(ctx, metal.CreateNamespacedIPAddress(network.Namespace, allocationIP))
+			if err != nil {
+				return nil, err
+			}
+
+			n.IPs = append(n.IPs, allocationIP)
+		}
+
+		specNetworks = append(specNetworks, n)
+	}
+
+	if role != metal.RoleFirewall {
+		return specNetworks, nil
+	}
+
+	underlay, err := r.s.ds.Network().Find(ctx, queries.NetworkFilter(&apiv2.NetworkQuery{
+		Partition: &partition,
+		Type:      apiv2.NetworkType_NETWORK_TYPE_UNDERLAY.Enum(),
+	}))
+	if err != nil {
+		return nil, err
+	}
+
+	specNetworks = append(specNetworks, &task.MachineProvisionNetwork{
+		ID: underlay.ID,
+	})
+
+	return specNetworks, nil
+}
+
 func (r *machineRepository) convertFirewallRulesToInternal(firewallRules *apiv2.FirewallRules) (*metal.FirewallRules, error) {
 	var (
 		fwrules = &metal.FirewallRules{
@@ -271,6 +528,7 @@ func (r *machineRepository) convertFirewallRulesToInternal(firewallRules *apiv2.
 		}
 
 		var ports []int
+
 		for _, p := range ruleSpec.Ports {
 			ports = append(ports, int(p))
 		}
@@ -300,6 +558,7 @@ func (r *machineRepository) convertFirewallRulesToInternal(firewallRules *apiv2.
 		}
 
 		var ports []int
+
 		for _, p := range ruleSpec.Ports {
 			ports = append(ports, int(p))
 		}
@@ -1029,13 +1288,18 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		log       = r.s.log.With("machine-id", machineID)
 
 		getAllocation = func() (*apiv2.MachineAllocation, error) {
-			machine, err := r.s.UnscopedMachine().Get(ctx, machineID)
+			machine, err := r.s.UnscopedMachine().AdditionalMethods().get(ctx, machineID)
 			if err != nil {
 				return nil, err
 			}
 
-			if machine.Allocation != nil {
-				return machine.Allocation, nil
+			if machine.Allocation != nil && !machine.PreAllocated {
+				converted, err := r.s.UnscopedMachine().AdditionalMethods().convertToProto(ctx, machine)
+				if err != nil {
+					return nil, err
+				}
+
+				return converted.Allocation, nil
 			}
 
 			return nil, nil
