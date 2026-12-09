@@ -198,6 +198,10 @@ func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *
 			return nil, fmt.Errorf("unable to find machine from machine allocation in waiting state: %w", err)
 		}
 
+		if machine.Allocation != nil && machine.Allocation.UUID != spec.AllocationUUID {
+			return nil, fmt.Errorf("the machine already gets provisioned by another provisioning task")
+		}
+
 		machine.PreAllocated = true
 		machine.Allocation = &metal.MachineAllocation{
 			UUID: spec.AllocationUUID,
