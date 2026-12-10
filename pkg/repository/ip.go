@@ -5,15 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"slices"
 	"time"
-
-	"uuid"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/errorutil"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
-	"github.com/metal-stack/api/go/tag"
 	ipamapiv1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
@@ -21,7 +17,6 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
-	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -50,61 +45,17 @@ func (r *ipRepository) matchScope(ip *metal.IP) bool {
 }
 
 func (r *ipRepository) create(ctx context.Context, req *apiv2.IPServiceCreateRequest) (*metal.IP, error) {
-	var (
-		allocationUUID = uuid.NewV7().String()
-		addressFamily  *metal.AddressFamily
-		iptags         []string
-	)
-
-	if req.Labels != nil {
-		iptags = tags.ToTags(req.Labels.Labels)
-	}
-
-	if req.Machine != nil {
-		iptags = append(iptags, fmt.Sprintf("%s=%s", tag.MachineID, *req.Machine))
-	}
-
-	// Ensure no duplicates
-	iptags = lo.Uniq(iptags)
-
 	nw, err := r.s.ds.Network().Get(ctx, req.Network)
 	if err != nil {
 		return nil, err
 	}
 
-	ipType, err := metal.ToIPType(req.Type)
+	payload, err := task.NewIPCreatePayload(nw, req)
 	if err != nil {
 		return nil, err
 	}
 
-	if req.AddressFamily != nil {
-		af, err := metal.ToAddressFamily(*req.AddressFamily)
-		if err != nil {
-			return nil, err
-		}
-
-		addressFamily = &af
-	} else {
-		if !slices.Contains(nw.Prefixes.AddressFamilies(), metal.AddressFamilyIPv4) {
-			addressFamily = new(metal.AddressFamilyIPv6)
-		} else {
-			addressFamily = new(metal.AddressFamilyIPv4)
-		}
-	}
-
-	info, err := r.s.task.NewTask(&task.IPCreatePayload{
-		AllocationUUID:  allocationUUID,
-		SpecificIP:      req.Ip,
-		Namespace:       nw.Namespace,
-		AddressFamily:   *addressFamily,
-		Name:            pointer.SafeDeref(req.Name),
-		Description:     pointer.SafeDeref(req.Description),
-		NetworkID:       nw.ID,
-		NetworkPrefixes: nw.Prefixes,
-		ProjectID:       req.Project,
-		IpType:          ipType,
-		Tags:            iptags,
-	}, asynq.Deadline(time.Now().Add(10*time.Second)), asynq.MaxRetry(5))
+	info, err := r.s.task.NewTask(payload, asynq.Deadline(time.Now().Add(10*time.Second)), asynq.MaxRetry(5))
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +64,8 @@ func (r *ipRepository) create(ctx context.Context, req *apiv2.IPServiceCreateReq
 
 	_, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{Timeout: new(15 * time.Second)}, info.Queue, info.ID)
 	if err == nil {
-		r.s.log.Info("ip creation succeeded", "allocation-uuid", allocationUUID)
-		return r.find(ctx, &apiv2.IPQuery{Uuid: new(allocationUUID)})
+		r.s.log.Info("ip creation succeeded", "allocation-uuid", payload.AllocationUUID)
+		return r.find(ctx, &apiv2.IPQuery{Uuid: new(payload.AllocationUUID)})
 	}
 
 	if errors.Is(err, task.ErrTaskIsStillRunning) {
@@ -249,13 +200,18 @@ func (r *Store) IpCreateHandleFn(ctx context.Context, t *asynq.Task) error {
 		return err
 	}
 
+	_, err = r.allocateIP(ctx, payload)
+	return err
+}
+
+func (r *Store) allocateIP(ctx context.Context, payload *task.IPCreatePayload) (*metal.IP, error) {
 	existing, err := r.ds.IP().Find(ctx, queries.IpFilter(&apiv2.IPQuery{Uuid: &payload.AllocationUUID}))
 	if err != nil && !errorutil.IsNotFound(err) {
-		return err
+		return nil, err
 	}
 	if existing != nil {
 		r.log.Info("ip already created", "ip", existing.IPAddress, "allocation-uuid", payload.AllocationUUID)
-		return nil
+		return existing, nil
 	}
 
 	var (
@@ -269,12 +225,12 @@ func (r *Store) IpCreateHandleFn(ctx context.Context, t *asynq.Task) error {
 		// remains dangling in the ipam.
 		ipAddress, ipParentCidr, err = r.allocateRandomIP(ctx, payload.Namespace, payload.NetworkPrefixes, payload.AddressFamily)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		ipAddress, ipParentCidr, err = r.allocateSpecificIP(ctx, *payload.SpecificIP, payload.Namespace, payload.NetworkPrefixes)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -293,12 +249,12 @@ func (r *Store) IpCreateHandleFn(ctx context.Context, t *asynq.Task) error {
 
 	resp, err := r.ds.IP().Create(ctx, ip)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	r.log.Info("created ip", "ip", resp.IPAddress, "network", resp.NetworkID, "type", resp.Type, "namespace", pointer.SafeDeref(resp.Namespace))
 
-	return nil
+	return resp, nil
 }
 
 func (r *Store) allocateSpecificIP(ctx context.Context, specificIP string, namespace *string, prefixes metal.Prefixes) (ipAddress, parentPrefixCidr string, err error) {

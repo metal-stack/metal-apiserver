@@ -3,13 +3,18 @@ package task
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"uuid"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/enum"
 	"github.com/metal-stack/api/go/errorutil"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/api/go/tag"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
+	"github.com/metal-stack/metal-apiserver/pkg/tags"
+	"github.com/metal-stack/metal-lib/pkg/pointer"
+	"github.com/samber/lo"
 )
 
 const (
@@ -198,6 +203,58 @@ func NewBMCCommandPayload(machineUUID, partition string, command apiv2.MachineBM
 		Partition: partition,
 		Command:   *cmdString,
 		CommandID: machineUUID + ":machine-bmc-command:" + *cmdString + ":" + uuid.NewV7().String(),
+	}, nil
+}
+
+func NewIPCreatePayload(nw *metal.Network, req *apiv2.IPServiceCreateRequest) (*IPCreatePayload, error) {
+	var (
+		addressFamily metal.AddressFamily
+		iptags        []string
+	)
+
+	if req.Labels != nil {
+		iptags = tags.ToTags(req.Labels.Labels)
+	}
+
+	if req.Machine != nil {
+		iptags = append(iptags, tags.NewTag(tag.MachineID, *req.Machine))
+	}
+
+	// Ensure no duplicates
+	iptags = lo.Uniq(iptags)
+
+	ipType, err := metal.ToIPType(req.Type)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.AddressFamily != nil {
+		af, err := metal.ToAddressFamily(*req.AddressFamily)
+		if err != nil {
+			return nil, err
+		}
+
+		addressFamily = af
+	} else {
+		if !slices.Contains(nw.Prefixes.AddressFamilies(), metal.AddressFamilyIPv4) {
+			addressFamily = metal.AddressFamilyIPv6
+		} else {
+			addressFamily = metal.AddressFamilyIPv4
+		}
+	}
+
+	return &IPCreatePayload{
+		AllocationUUID:  uuid.NewV7().String(),
+		SpecificIP:      req.Ip,
+		Namespace:       nw.Namespace,
+		AddressFamily:   addressFamily,
+		Name:            pointer.SafeDeref(req.Name),
+		Description:     pointer.SafeDeref(req.Description),
+		NetworkID:       nw.ID,
+		NetworkPrefixes: nw.Prefixes,
+		ProjectID:       req.Project,
+		IpType:          ipType,
+		Tags:            iptags,
 	}, nil
 }
 
