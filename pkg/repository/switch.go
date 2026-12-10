@@ -310,7 +310,7 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		return errorutil.InvalidArgument("no hardware information for machine %s given", m.Uuid)
 	}
 
-	neighs := lo.Uniq(lo.Flatten(
+	reportedNeighs := lo.Uniq(lo.Flatten(
 		lo.Map(m.Hardware.Nics, func(nic *apiv2.MachineNic, _ int) []string {
 			return lo.Map(nic.Neighbors, func(neigh *apiv2.MachineNic, _ int) string {
 				return neigh.Hostname
@@ -318,17 +318,17 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		}),
 	))
 
-	if len(neighs) != 2 {
-		return errorutil.FailedPrecondition("machine %s is not connected to exactly two switches, found connections to switches %v", m.Uuid, neighs)
+	if len(reportedNeighs) != 2 {
+		return errorutil.FailedPrecondition("machine %s is not connected to exactly two switches, found connections to switches %v", m.Uuid, reportedNeighs)
 	}
 
-	s1, err := r.get(ctx, neighs[0])
+	s1, err := r.get(ctx, reportedNeighs[0])
 	if err != nil {
-		return fmt.Errorf("failed to add machine connections to switch %s: %w", neighs[0], err)
+		return fmt.Errorf("failed to add machine connections to switch %s: %w", reportedNeighs[0], err)
 	}
-	s2, err := r.get(ctx, neighs[1])
+	s2, err := r.get(ctx, reportedNeighs[1])
 	if err != nil {
-		return fmt.Errorf("failed to add machine connections to switch %s: %w", neighs[1], err)
+		return fmt.Errorf("failed to add machine connections to switch %s: %w", reportedNeighs[1], err)
 	}
 
 	if s1.Rack != s2.Rack {
@@ -350,15 +350,19 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		}
 	}
 
-	switchNames := lo.Map(sws, func(sw *metal.Switch, _ int) string {
+	storedNeighs := lo.Map(sws, func(sw *metal.Switch, _ int) string {
 		return sw.Name
 	})
 
-	slices.Sort(neighs)
-	slices.Sort(switchNames)
+	storedIsNotSubsetOfReported := slices.ContainsFunc(storedNeighs, func(neigh string) bool {
+		return !slices.Contains(reportedNeighs, neigh)
+	})
 
-	if len(switchNames) > 0 && cmp.Diff(neighs, switchNames) != "" {
-		return errorutil.FailedPrecondition("machine wants to register at switches %v but is already connected to switches %v; if you want to migrate machine connections from one switch to another call switch migrate first", neighs, switchNames)
+	if storedIsNotSubsetOfReported {
+		slices.Sort(reportedNeighs)
+		slices.Sort(storedNeighs)
+
+		return errorutil.FailedPrecondition("machine wants to register at switches %v but is already connected to switches %v; if you want to migrate machine connections from one switch to another call switch migrate first", reportedNeighs, storedNeighs)
 	}
 
 	var newMachineNics metal.Nics
