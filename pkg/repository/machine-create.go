@@ -2,13 +2,12 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
-	"uuid"
-
+	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
@@ -18,312 +17,236 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
-	"github.com/metal-stack/metal-apiserver/pkg/token"
-	metalcommon "github.com/metal-stack/metal-lib/pkg/metal"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/samber/lo"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-type (
-	// allocationNetwork is intermediate struct to create machine networks from regular networks during machine allocation
-	allocationNetwork struct {
-		network *metal.Network
-		ips     []*metal.IP
-	}
-
-	allocationResult struct {
-		machine          *metal.Machine
-		rollbackEntities *rollbackEntities
-	}
-
-	rollbackEntities struct {
-		machineId    string
-		allocatedIPs []*metal.IP
-	}
-
-	InjectRethinkDbError string
-)
-
-func (r *machineRepository) allocateMachine(ctx context.Context, req *apiv2.MachineServiceCreateRequest) (*allocationResult, error) {
-	var (
-		fsl         *metal.FilesystemLayout
-		sizeID      = pointer.SafeDeref(req.Size)
-		partitionID = pointer.SafeDeref(req.Partition)
-		imageID     = req.Image
-		creator     string
-		machine     *metal.Machine
-		role        = metal.RoleMachine
-		fwrules     *metal.FirewallRules
-		vpn         *metal.MachineVPN
-		result      = &allocationResult{
-			rollbackEntities: &rollbackEntities{},
-		}
-	)
-
-	// figure out creator
-	tok, ok := token.TokenFromContext(ctx)
-	if ok {
-		creator = tok.User
-	} else {
-		return result, errorutil.Unauthenticated("unable to get user from context")
-	}
-
-	// Allocation of a specific machine is requested, therefore size and partition are not given, fetch them
-	if req.Uuid != nil {
-		possibleMachine, err := r.s.ds.Machine().Get(ctx, *req.Uuid)
-		if err != nil {
-			return result, err
-		}
-
-		machine = possibleMachine
-		sizeID = machine.SizeID
-		partitionID = machine.PartitionID
-	}
-
-	// if image is given full-qualified classification filter is not applied
-	_, imageVersion, err := metalcommon.GetOsAndSemverFromImage(req.Image)
+func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) error {
+	payload, err := task.DecodePayload[*task.MachineProvisionPayload](t.Payload())
 	if err != nil {
-		return result, err
-	}
-	if imageVersion.Patch() == 0 {
-		image, err := r.s.Image().AdditionalMethods().GetMostRecentImageFor(ctx, &apiv2.ImageServiceLatestRequest{
-			Os:             req.Image,
-			Classification: apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED.Enum(),
-		})
-		if err != nil {
-			if errorutil.IsNotFound(err) {
-				return nil, errorutil.InvalidArgument("no latest image version found for %q which has status %q", req.Image, apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED.String())
-			}
-			return nil, err
-		}
-		imageID = image.Id
+		return err
 	}
 
-	if req.FilesystemLayout == nil {
-		var fsls metal.FilesystemLayouts
-		fsls, err := r.s.ds.FilesystemLayout().List(ctx, nil)
-		if err != nil {
-			return result, err
-		}
-		fsl, err = fsls.From(sizeID, imageID)
-		if err != nil {
-			return result, err
-		}
-	} else {
-		fsl, err = r.s.ds.FilesystemLayout().Get(ctx, *req.FilesystemLayout)
-		if err != nil {
-			return result, err
-		}
-	}
-
-	if req.AllocationType == apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_FIREWALL {
-		role = metal.RoleFirewall
-		if req.FirewallSpec != nil && req.FirewallSpec.FirewallRules != nil {
-			fwr, err := r.convertFirewallRulesToInternal(req.FirewallSpec.FirewallRules)
-			if err != nil {
-				return result, err
-			}
-			fwrules = fwr
-		}
-
-		if r.s.UnscopedVPN().Enabled() {
-			if _, err := r.s.VPN(req.Project).CreateUser(ctx, req.Project); err != nil {
-				if !errorutil.IsConflict(err) {
-					return nil, fmt.Errorf("unable to create vpn user for project: %w", err)
-				}
-			}
-
-			key, err := r.s.VPN(req.Project).CreateAuthKey(ctx, &adminv2.VPNServiceAuthKeyRequest{
-				Project:   req.Project,
-				Ephemeral: false,
-				Reusable:  true,
-				Expires:   durationpb.New(2 * time.Hour),
-			})
-			if err != nil {
-				return result, fmt.Errorf("unable to create vpn authkey: %w", err)
-			}
-			vpn = &metal.MachineVPN{
-				AuthKey:             key.AuthKey,
-				ControlPlaneAddress: key.Address,
-			}
-		}
-	}
-
-	partition, err := r.s.ds.Partition().Get(ctx, partitionID)
-	if err != nil {
-		return result, err
-	}
-
-	var (
-		dnsServers = partition.DNSServers
-		ntpServers = partition.NTPServers
-	)
-
-	// DNS and NTP Servers from request have precedence
-	if len(req.DnsServers) != 0 {
-		dnsServers = convertDNSServers(req.DnsServers)
-	}
-	if len(req.NtpServers) != 0 {
-		ntpServers = convertNTPServers(req.NtpServers)
-	}
-
-	if req.Uuid == nil {
-		machineCandidate, err := r.findWaitingMachine(ctx, partitionID, req.Project, sizeID, req.PlacementLabels, role)
-		if err != nil {
-			return result, err
-		}
-		machine = machineCandidate
-	}
-
-	if machine == nil {
-		return result, fmt.Errorf("no machine found")
-	}
-
-	result.rollbackEntities.machineId = machine.ID
-
-	var placementLabels map[string]string
-	if req.PlacementLabels != nil {
-		placementLabels = req.PlacementLabels.Labels
-	}
-
-	alloc := &metal.MachineAllocation{
-		UUID:            uuid.NewV7().String(),
-		Created:         time.Now(),
-		Creator:         creator,
-		Name:            req.Name,
-		Description:     pointer.SafeDeref(req.Description),
-		Hostname:        pointer.SafeDerefOrDefault(req.Hostname, "metal"),
-		Project:         req.Project,
-		ImageID:         imageID,
-		UserData:        pointer.SafeDeref(req.Userdata),
-		SSHPubKeys:      req.SshPublicKeys,
-		MachineNetworks: []*metal.MachineNetwork{},
-		Role:            role,
-		VPN:             vpn,
-		FirewallRules:   fwrules,
-		DNSServers:      dnsServers,
-		NTPServers:      ntpServers,
-		PlacementLabels: placementLabels,
-	}
-
-	if req.Labels != nil && req.Labels.Labels != nil {
-		alloc.Labels = req.Labels.Labels
-	}
-
-	err = fsl.Matches(machine.Hardware)
-	if err != nil {
-		return result, fmt.Errorf("unable to check for fsl match:%w", err)
-	}
-	alloc.FilesystemLayout = fsl
-
-	networks, err := r.convertToMetalAllocationNetworks(ctx, req.Networks, partitionID, role)
-	if err != nil {
-		return result, fmt.Errorf("unable to gather networks:%w", err)
-	}
-	machineNetworks, allocatedIPs, err := r.makeNetworks(ctx, machine.ID, req.Project, req.Name, networks)
-	if err != nil {
-		// TODO the rollbackEntities should try to contain the ips here as well
-		return result, fmt.Errorf("unable to make networks:%w", err)
-	}
-	result.rollbackEntities.allocatedIPs = allocatedIPs
-	alloc.MachineNetworks = append(alloc.MachineNetworks, machineNetworks...)
-
-	// refetch the machine to catch possible updates after dealing with the network...
-	machine, err = r.s.ds.Machine().Get(ctx, machine.ID)
-	if err != nil {
-		return result, fmt.Errorf("unable to find machine:%w", err)
-	}
-	if machine.Allocation != nil {
-		return result, fmt.Errorf("machine %q already allocated", machine.ID)
-	}
-
-	machine.Allocation = alloc
-	machine.PreAllocated = false
-	r.addMachineTagsAndLabels(machine)
-
-	err = r.s.ds.Machine().Update(ctx, machine)
-	if err != nil {
-		return result, fmt.Errorf("error when allocating machine %q, %w", machine.ID, err)
-	}
-	result.machine = machine
-
-	// This is only triggered by tests to simulate error conditions and trigger a rollback
-	if injectedErrorString := ctx.Value(InjectRethinkDbError("true")); injectedErrorString != nil {
-		return result, fmt.Errorf("injected error:%s", injectedErrorString)
-	}
-
-	return result, nil
-}
-
-// TODO: migrate away from rollback and instead just call the idempotent machine delete task
-func (r *machineRepository) rollback(ctx context.Context, rollbackEntities *rollbackEntities) {
-	if rollbackEntities == nil {
-		return
-	}
-
-	for _, ip := range rollbackEntities.allocatedIPs {
-		if ip.Type == metal.Ephemeral {
-			info, err := r.s.task.NewTask(&task.IPDeletePayload{
-				AllocationUUID: ip.AllocationUUID,
-				IP:             ip.IPAddress,
-				Project:        ip.ProjectID,
-			})
-			if err != nil {
-				r.s.log.Error("unable to start task to delete ip", "error", err)
-				continue
-			}
-
-			r.s.log.Info("ip delete enqueued", "info", info)
-		} else {
-			metalIP, err := r.s.ds.IP().Find(ctx, queries.IpFilter(&apiv2.IPQuery{Uuid: &ip.AllocationUUID}))
-			if err != nil {
-				r.s.log.Error("unable to get ip", "error", err)
-				continue
-			}
-
-			if metalIP == nil {
-				return
-			}
-
-			metalIP.RemoveMachineId(rollbackEntities.machineId)
-			err = r.s.ds.IP().Update(ctx, metalIP)
-			if err != nil {
-				r.s.log.Error("unable to remove machine tag from ip", "error", err)
-				continue
-			}
-		}
-	}
-	metalMachine, err := r.s.ds.Machine().Get(ctx, rollbackEntities.machineId)
+	fsl, err := r.FilesystemLayout().AdditionalMethods().get(ctx, payload.FSL)
 	if err != nil {
 		if errorutil.IsNotFound(err) {
-			return
+			return errorutil.FailedPrecondition("fsl %q disappeared during machine allocation", payload.FSL)
 		}
-		r.s.log.Error("unable to get machine", "error", err)
+
+		return err
 	}
 
-	if metalMachine.Allocation == nil {
-		return
-	}
-
-	for _, nw := range metalMachine.Allocation.MachineNetworks {
-		if nw.ASN > ASNBase {
-			err = r.releaseASN(ctx, nw.ASN)
-			r.s.log.Error("unable to release asn", "error", err)
-			break
-		}
-	}
-
-	metalMachine.PreAllocated = false
-	metalMachine.Allocation = nil
-	err = r.s.ds.Machine().Update(ctx, metalMachine)
+	machine, err := r.UnscopedMachine().AdditionalMethods().findMachineCandidateTask(ctx, payload)
 	if err != nil {
-		r.s.log.Error("unable to remove preallocated flag and allocation from machine", "error", err)
+		return fmt.Errorf("unable to find machine candidate: %w", err)
 	}
+
+	// unfortunately, this check cannot be done earlier because only here it turns out if the fsl really matches the machine spec or not
+	err = fsl.Matches(machine.Hardware)
+	if err != nil {
+		return errorutil.FailedPrecondition("the requested fsl %q does not match for machine candidate %q: %w", fsl.ID, machine.ID, err)
+	}
+
+	var (
+		g errgroup.Group
+
+		asn uint32
+
+		machineVPN      *metal.MachineVPN
+		machineNetworks = make([]*metal.MachineNetwork, len(payload.Networks))
+	)
+
+	g.Go(func() error {
+		if payload.MachineRole != metal.RoleFirewall {
+			return nil
+		}
+
+		var err error
+
+		machineVPN, err = r.UnscopedMachine().AdditionalMethods().allocateMachineVpnTask(ctx, payload.Project)
+		if err != nil {
+			return fmt.Errorf("unable to allocate machine vpn: %w", err)
+		}
+
+		return nil
+	})
+
+	g.Go(func() error {
+		// asn leaking cannot be prevented with the current db model,
+		// this is best-effort and only works if machine networks could be set
+
+		m, err := r.UnscopedMachine().AdditionalMethods().get(ctx, machine.ID)
+		if err != nil {
+			return fmt.Errorf("unable to fetch machine %s: %w", machine.ID, err)
+		}
+
+		if m.Allocation != nil && len(m.Allocation.MachineNetworks) > 0 {
+			idx := slices.IndexFunc(m.Allocation.MachineNetworks, func(n *metal.MachineNetwork) bool {
+				return pointer.SafeDeref(n).ASN > 0
+			})
+			asn = m.Allocation.MachineNetworks[idx].ASN
+			return nil
+		}
+
+		// the same unique ASN on all networks of this machine
+		res, err := r.UnscopedMachine().AdditionalMethods().acquireASN(ctx)
+		if err != nil {
+			return fmt.Errorf("unable to acquire asn: %w", err)
+		}
+
+		asn = *res
+
+		return nil
+	})
+
+	if err := g.Wait(); err != nil {
+		return err
+	}
+
+	for i, nwSpec := range payload.Networks {
+		g.Go(func() error {
+			nw, err := r.UnscopedMachine().AdditionalMethods().allocateMachineIPsTask(ctx, machine.ID, payload.Project, payload.Name, nwSpec, asn)
+			if err != nil {
+				return err
+			}
+
+			machineNetworks[i] = nw
+
+			return nil
+		})
+	}
+
+	if err := g.Wait(); err != nil {
+		return err
+	}
+
+	if machine.PreAllocated {
+		machine.PreAllocated = false
+
+		addMachineTagsAndLabels(machine, asn)
+
+		machine.Allocation = &metal.MachineAllocation{
+			UUID:               payload.AllocationUUID,
+			Created:            time.Now(),
+			Creator:            payload.Creator,
+			Name:               payload.Name,
+			Description:        payload.Description,
+			Hostname:           payload.Hostname,
+			Project:            payload.Project,
+			ImageID:            payload.ImageID,
+			UserData:           payload.UserData,
+			SSHPubKeys:         payload.SSHPubKeys,
+			MachineNetworks:    machineNetworks,
+			Role:               payload.MachineRole,
+			VPN:                machineVPN,
+			FirewallRules:      payload.FirewallRules,
+			DNSServers:         payload.DNSServers,
+			NTPServers:         payload.NTPServers,
+			PlacementLabels:    payload.PlacementLabels,
+			Labels:             payload.Labels,
+			FilesystemLayoutID: fsl.ID,
+			FilesystemLayout:   fsl,
+			ConsolePassword:    "", // the password is set when the installation succeeded, such that the user does not get access to the serial before
+			Succeeded:          false,
+		}
+
+		err = r.ds.Machine().Update(ctx, machine)
+		if err != nil {
+			return fmt.Errorf("error when allocating machine %q: %w", machine.ID, err)
+		}
+
+		r.log.Debug("machine allocated successfully")
+	}
+
+	err = r.queue.PushMetalHammerNotification(ctx, machine.ID, task.NotifyMetalHammerPayload{UUID: machine.Allocation.UUID})
+	if err != nil {
+		r.log.Error("metal-hammer notification could not be pushed, database watch should notify the watch stream anyway", "error", err)
+	} else {
+		r.log.Debug("metal-hammer notification pushed after machine allocation")
+	}
+
+	if r.testInjectProvisioningError {
+		return fmt.Errorf("testing toggle: triggering provisioning error despite everything worked out nicely")
+	}
+
+	return nil
 }
 
-// FindWaitingMachine returns an available, not allocated, waiting and alive machine of given size within the given partition.
-func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, project, size string, placementLabels *apiv2.Labels, role metal.Role) (*metal.Machine, error) {
+func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *task.MachineProvisionPayload) (*metal.Machine, error) {
+	machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+		Allocation: &apiv2.MachineAllocationQuery{
+			Uuid: &spec.AllocationUUID,
+		},
+	}))
+	if err == nil {
+		return machine, nil
+	}
+
+	if !errorutil.IsNotFound(err) {
+		return nil, err
+	}
+
+	if spec.UUID != nil {
+		machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+			Uuid:    spec.UUID,
+			Waiting: new(true),
+		}))
+		if err != nil {
+			if errorutil.IsNotFound(err) {
+				return nil, errorutil.FailedPrecondition("machine %q is not in waiting state", *spec.UUID)
+			}
+
+			return nil, fmt.Errorf("unable to find machine from machine allocation in waiting state: %w", err)
+		}
+
+		if machine.Allocation != nil && machine.Allocation.UUID != spec.AllocationUUID {
+			return nil, errorutil.FailedPrecondition("machine %q already gets provisioned by another provisioning task", *spec.UUID)
+		}
+
+		machine.PreAllocated = true
+		machine.Allocation = &metal.MachineAllocation{
+			UUID: spec.AllocationUUID,
+		}
+
+		err = r.s.ds.Machine().Update(ctx, machine)
+		if err != nil {
+			return nil, fmt.Errorf("unable to preallocate machine: %w", err)
+		}
+
+		return machine, nil
+	}
+
+	return r.findWaitingMachine(ctx, spec.AllocationUUID, spec.Partition, spec.Project, spec.Size, spec.PlacementLabels, metal.Role(spec.MachineRole))
+}
+
+func (r *machineRepository) allocateMachineVpnTask(ctx context.Context, project string) (*metal.MachineVPN, error) {
+	if !r.s.UnscopedVPN().Enabled() {
+		return nil, nil
+	}
+
+	if _, err := r.s.VPN(project).CreateUser(ctx, project); err != nil {
+		if !errorutil.IsConflict(err) {
+			return nil, fmt.Errorf("unable to create vpn user for project: %w", err)
+		}
+	}
+
+	key, err := r.s.VPN(project).CreateAuthKey(ctx, &adminv2.VPNServiceAuthKeyRequest{
+		Project:   project,
+		Ephemeral: false,
+		Expires:   durationpb.New(2 * time.Hour),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("unable to create vpn authkey: %w", err)
+	}
+	return &metal.MachineVPN{
+		AuthKey:             key.AuthKey,
+		ControlPlaneAddress: key.Address,
+	}, nil
+}
+
+func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUUID, partition, project, size string, placementLabels map[string]string, role metal.Role) (*metal.Machine, error) {
 	if err := r.s.ds.Lock(ctx, partition, generic.NewLockOptExpirationTimeout(10*time.Second)); err != nil {
 		return nil, fmt.Errorf("too many parallel machine allocations taking place, try again later:%w", err)
 	}
@@ -341,7 +264,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, p
 		return nil, err
 	}
 	if len(candidates) == 0 {
-		return nil, errors.New("no machine candidate available")
+		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
 	// TODO check with a waiting and crashing metal-hammer if the machine does not stay in waiting for longer
@@ -350,9 +273,12 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, p
 	if err != nil {
 		return nil, err
 	}
-	ecMap := metal.ProvisioningEventsByID(ecs)
 
-	var available []*metal.Machine
+	var (
+		ecMap     = metal.ProvisioningEventsByID(ecs)
+		available []*metal.Machine
+	)
+
 	for _, m := range candidates {
 		ec, ok := ecMap[m.ID]
 		if !ok {
@@ -360,19 +286,23 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, p
 			// fall through, so the rest of the machines is getting evaluated
 			continue
 		}
+
 		if ec.Liveliness != metal.MachineLivelinessAlive {
 			continue
 		}
+
 		available = append(available, m)
 	}
+
 	if len(available) == 0 {
-		return nil, errors.New("no machine available")
+		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
 	allocationType := apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_MACHINE.Enum()
 	if role == metal.RoleFirewall {
 		allocationType = apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_FIREWALL.Enum()
 	}
+
 	projectMachines, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
 		Partition: &partition,
 		Size:      &size,
@@ -386,12 +316,13 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, p
 	}
 
 	if err := r.s.UnscopedSizeReservation().AdditionalMethods().check(ctx, candidates, partition, project, size); err != nil {
-		return nil, errorutil.NewResourceExhausted(err)
+		return nil, err
 	}
 
 	var placementTags []string
+
 	if placementLabels != nil {
-		placementTags = tags.ToTags(placementLabels.Labels)
+		placementTags = tags.ToTags(placementLabels)
 	}
 
 	desiredMachine, err := selectSpreadMachine(available, projectMachines, placementTags)
@@ -399,175 +330,194 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, partition, p
 		return nil, err
 	}
 
+	err = r.checkVrfUnconfiguredOnConnectedSwitches(ctx, desiredMachine.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	machine := desiredMachine
 	machine.PreAllocated = true
+	machine.Allocation = &metal.MachineAllocation{
+		UUID: allocationUUID,
+	}
 
 	err = r.s.ds.Machine().Update(ctx, machine)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unable to preallocate machine: %w", err)
 	}
 
 	return machine, nil
 }
 
-func (r *machineRepository) convertToMetalAllocationNetworks(ctx context.Context, networks []*apiv2.MachineAllocationNetwork, partition string, role metal.Role) ([]*allocationNetwork, error) {
+// checkVrfUnconfiguredOnConnectedSwitches returns an error when a machine is
+// connected to a tenant VRF on its connected switches.
+//
+// this problem can for example happen if metal-core is not running on one switch).
+// if we do not check it the machine can end up in the wrong tenant VRF.
+func (r *machineRepository) checkVrfUnconfiguredOnConnectedSwitches(ctx context.Context, machineID string) error {
+	sws, err := r.s.Switch().AdditionalMethods().list(ctx, &apiv2.SwitchQuery{
+		ConnectedMachineId: &machineID,
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, sw := range sws {
+		if err := checkVrfUnconfiguredOnSwitch(sw, machineID); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkVrfUnconfiguredOnSwitch(sw *metal.Switch, machineID string) error {
+	conns, ok := sw.MachineConnections[machineID]
+	if !ok {
+		return fmt.Errorf("machine candidate %q is not connected to switch %q, aborting", machineID, sw.ID)
+	}
+
+	if len(conns) == 0 {
+		return fmt.Errorf("machine candidate %q has no connections on switch %q, aborting", machineID, sw.ID)
+	}
+
+	for _, conn := range conns {
+		idx := slices.IndexFunc(sw.Nics, func(nic metal.Nic) bool {
+			return nic.Identifier == conn.Nic.Identifier
+		})
+		if idx < 0 {
+			return fmt.Errorf("machine candidate %q has no nic on switch %q, aborting", machineID, sw.ID)
+		}
+
+		if sw.Nics[idx].Vrf != "" {
+			return fmt.Errorf("machine candidate %q is still connected to another tenant vrf on switch %q, aborting", machineID, sw.ID)
+		}
+	}
+
+	return nil
+}
+
+func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineUUID, project, name string, spec *task.MachineProvisionNetwork, asn uint32) (*metal.MachineNetwork, error) {
 	var (
-		specNetworks []*allocationNetwork
+		machineIPs []*metal.IP
 	)
 
-	for _, networkSpec := range networks {
-		network, err := r.s.ds.Network().Get(ctx, networkSpec.Network)
+	nw, err := r.s.UnscopedNetwork().AdditionalMethods().get(ctx, spec.ID)
+	if err != nil {
+		if !errorutil.IsNotFound(err) {
+			return nil, err
+		}
+		return nil, errorutil.FailedPrecondition("the specified network %q was freed during machine allocation", spec.ID)
+	}
+
+	if nw.ProjectID != "" && nw.ProjectID != project {
+		return nil, errorutil.FailedPrecondition("the specified network %q was freed during machine allocation", spec.ID)
+	}
+
+	if len(spec.IPs) == 0 {
+		ips, err := r.s.UnscopedIP().AdditionalMethods().list(ctx, &apiv2.IPQuery{
+			Network: &spec.ID,
+			Project: &project,
+			Machine: &machineUUID,
+			Type:    apiv2.IPType_IP_TYPE_EPHEMERAL.Enum(),
+		})
 		if err != nil {
 			return nil, err
 		}
 
-		n := &allocationNetwork{
-			network: network,
-			ips:     []*metal.IP{},
-		}
+		if len(ips) == 0 {
+			for _, af := range nw.Prefixes.AddressFamilies() {
+				apiaf, err := metal.FromAddressFamily(af)
+				if err != nil {
+					return nil, err
+				}
 
-		for _, allocationIP := range networkSpec.Ips {
-			ip, err := r.s.ds.IP().Get(ctx, metal.CreateNamespacedIPAddress(network.Namespace, allocationIP))
-			if err != nil {
+				ip, err := r.s.UnscopedIP().AdditionalMethods().create(ctx, &apiv2.IPServiceCreateRequest{
+					Network:       spec.ID,
+					Project:       project,
+					Name:          &name,
+					Description:   new("autoassigned"),
+					Type:          apiv2.IPType_IP_TYPE_EPHEMERAL.Enum(),
+					AddressFamily: apiaf,
+					Machine:       &machineUUID,
+				})
+				if err != nil {
+					return nil, err
+				}
+
+				machineIPs = append(machineIPs, ip)
+			}
+		} else {
+			// if only one was created, it is what it is
+			machineIPs = append(machineIPs, ips...)
+		}
+	}
+
+	for _, ipAddress := range spec.IPs {
+		ip, err := r.s.ds.IP().Get(ctx, ipAddress)
+		if err != nil {
+			if !errorutil.IsNotFound(err) {
 				return nil, err
 			}
-			n.ips = append(n.ips, ip)
+			return nil, errorutil.FailedPrecondition("the specified ip %q was freed during machine allocation", ipAddress)
 		}
 
-		specNetworks = append(specNetworks, n)
-	}
+		if ip.ProjectID != project {
+			return nil, errorutil.FailedPrecondition("the specified ip %q was freed during machine allocation", ipAddress)
+		}
 
-	// Add underlay to firewall
-	if role == metal.RoleFirewall {
-		underlay, err := r.s.ds.Network().Find(ctx, queries.NetworkFilter(&apiv2.NetworkQuery{
-			Partition: &partition,
-			Type:      apiv2.NetworkType_NETWORK_TYPE_UNDERLAY.Enum(),
-		}))
+		if ip.HasMachineId(machineUUID) {
+			machineIPs = append(machineIPs, ip)
+			continue
+		}
+
+		ip.AddMachineId(machineUUID)
+
+		err = r.s.ds.IP().Update(ctx, ip)
 		if err != nil {
 			return nil, err
 		}
 
-		specNetworks = append(specNetworks, &allocationNetwork{
-			network: underlay,
-		})
+		machineIPs = append(machineIPs, ip)
 	}
 
-	return specNetworks, nil
-}
-
-// makeNetworks creates network entities and ip addresses as specified in the allocation network map.
-// created networks are added to the machine allocation directly after their creation. This way, the rollback mechanism
-// is enabled to clean up networks that were already created.
-func (r *machineRepository) makeNetworks(ctx context.Context, machineUUID, project, name string, networks []*allocationNetwork) ([]*metal.MachineNetwork, []*metal.IP, error) {
-	// the metal-networker expects to have the same unique ASN on all networks of this machine
-	asn, err := r.acquireASN(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	var (
-		machineNetworks []*metal.MachineNetwork
-		allocatedIPs    []*metal.IP
-	)
-	for _, n := range networks {
-		if n == nil || n.network == nil {
-			continue
-		}
-		machineNetwork, allocIPs, err := r.makeMachineNetwork(ctx, machineUUID, project, name, n, *asn)
-		if err != nil {
-			return nil, nil, err
-		}
-		machineNetworks = append(machineNetworks, machineNetwork)
-		allocatedIPs = append(allocatedIPs, allocIPs...)
-	}
-
-	return machineNetworks, allocatedIPs, nil
-}
-
-func (r *machineRepository) makeMachineNetwork(ctx context.Context, machineUUID, project, name string, network *allocationNetwork, asn uint32) (*metal.MachineNetwork, []*metal.IP, error) {
-	var allocatedIPs []*metal.IP
-
-	if len(network.ips) == 0 {
-		for _, af := range network.network.Prefixes.AddressFamilies() {
-			apiaf, err := metal.FromAddressFamily(af)
-			if err != nil {
-				return nil, nil, err
+	return &metal.MachineNetwork{
+		NetworkID: spec.ID,
+		Prefixes:  nw.Prefixes.String(),
+		IPs: func() (res []string) {
+			for _, ip := range machineIPs {
+				res = append(res, ip.IPAddress)
 			}
-
-			ip, err := r.s.IP(project).AdditionalMethods().create(ctx, &apiv2.IPServiceCreateRequest{
-				Network:       network.network.ID,
-				Project:       project,
-				Name:          &name,
-				Description:   new("autoassigned"),
-				Type:          apiv2.IPType_IP_TYPE_EPHEMERAL.Enum(),
-				AddressFamily: apiaf,
-			})
-			if err != nil {
-				return nil, nil, err
-			}
-
-			network.ips = append(network.ips, ip)
-		}
-	}
-
-	// from the makeNetworks call, a lot of ips might be set in this network
-	// add a machine tag to all of them
-	var ipAddresses []string
-	for _, ip := range network.ips {
-		ip.AddMachineId(machineUUID)
-		err := r.s.ds.IP().Update(ctx, ip)
-		if err != nil {
-			return nil, nil, err
-		}
-		ipAddresses = append(ipAddresses, ip.IPAddress)
-		allocatedIPs = append(allocatedIPs, ip)
-	}
-
-	var isPrivateNetwork bool
-	if network.network.NetworkType == metal.NetworkTypeChild ||
-		network.network.NetworkType == metal.NetworkTypeChildShared {
-		isPrivateNetwork = true
-	}
-	machineNetwork := metal.MachineNetwork{
-		NetworkID:           network.network.ID,
-		Prefixes:            network.network.Prefixes.String(),
-		IPs:                 ipAddresses,
-		DestinationPrefixes: network.network.DestinationPrefixes.String(),
-		// We do not carry over these old parameters,
-		//
-		// PrivatePrimary:      n.networkType.PrivatePrimary,
-
+			return
+		}(),
+		DestinationPrefixes: nw.DestinationPrefixes.String(),
 		// FIXME: this is set to make the old metal-api able to figure out the vrf,
 		// can be removed once metal-api is no longer used for machine creation
-		Private: isPrivateNetwork,
-		// Shared:              n.networkType.Shared,
-		// Underlay: underlay,
-		// Nat: nat,
-		Vrf: network.network.Vrf,
-		ASN: asn,
-		// New network properties
-		ProjectID:   network.network.ProjectID,
-		NetworkType: network.network.NetworkType,
-		NATType:     network.network.NATType,
-	}
-
-	return &machineNetwork, allocatedIPs, nil
+		Private:     metal.IsChildNetwork(nw.NetworkType),
+		Vrf:         nw.Vrf,
+		ASN:         asn,
+		ProjectID:   nw.ProjectID,
+		NetworkType: nw.NetworkType,
+		NATType:     nw.NATType,
+		// We do not carry over these old parameters
+		// PrivatePrimary: false,
+		// Nat:            false,
+		// Underlay:       false,
+		// Shared:         false,
+	}, nil
 }
 
 // FIXME review machine and allocation labels
 
 // makeMachineTags constructs the tags of the machine.
 // - system tags (immutable information from the metal-api that are useful for the end user, e.g. machine rack and chassis)
-func (r *machineRepository) addMachineTagsAndLabels(m *metal.Machine) {
+func addMachineTagsAndLabels(m *metal.Machine, asn uint32) {
 	var (
 		labels = make(map[string]string)
 		tags   []string
 	)
-	for _, n := range m.Allocation.MachineNetworks {
-		if n.ASN != 0 {
-			labels[tag.MachineNetworkPrimaryASN] = strconv.FormatInt(int64(n.ASN), 10)
-			break
-		}
-	}
+
+	labels[tag.MachineNetworkPrimaryASN] = strconv.FormatInt(int64(asn), 10)
 
 	if m.RackID != "" {
 		labels[tag.MachineRack] = m.RackID
@@ -590,16 +540,20 @@ func (r *machineRepository) addMachineTagsAndLabels(m *metal.Machine) {
 
 func convertDNSServers(requestDNSServers []*apiv2.DNSServer) metal.DNSServers {
 	result := make(metal.DNSServers, 0, len(requestDNSServers))
+
 	for _, s := range requestDNSServers {
 		result = append(result, metal.DNSServer{IP: s.Ip})
 	}
+
 	return result
 }
 
 func convertNTPServers(requestNTPServers []*apiv2.NTPServer) []metal.NTPServer {
 	result := make([]metal.NTPServer, 0, len(requestNTPServers))
+
 	for _, s := range requestNTPServers {
 		result = append(result, metal.NTPServer{Address: s.Address})
 	}
+
 	return result
 }

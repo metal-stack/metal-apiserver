@@ -50,6 +50,12 @@ func Test_sizeImageConstraintServiceServer_Try(t *testing.T) {
 			want:    nil,
 			wantErr: nil,
 		},
+		{
+			name:    "size does not have any constraints",
+			req:     &apiv2.SizeImageConstraintServiceTryRequest{Size: sc.SizeN1Medium, Image: "debian-12.0.20251220"},
+			want:    nil,
+			wantErr: nil,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

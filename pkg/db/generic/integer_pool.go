@@ -184,6 +184,38 @@ func (ip *integerPool) ReleaseUniqueInteger(ctx context.Context, id uint) error 
 	return nil
 }
 
+// AcquiredIntegers returns the list of acquired integers of this pool.
+// This is mainly here for testing purposes, it should not be called from production code because it's costly.
+func (ip *integerPool) AcquiredIntegers(ctx context.Context) ([]uint, error) {
+	res, err := ip.table.Run(ip.r.queryExecutor, r.RunOpts{Context: ctx})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = res.Close()
+	}()
+
+	var available []integer
+	err = res.All(&available)
+	if err != nil {
+		return nil, err
+	}
+
+	free := make(map[uint]bool, len(available))
+	for _, i := range available {
+		free[i.ID] = true
+	}
+
+	var acquired []uint
+	for i := ip.min; i <= ip.max; i++ {
+		if !free[i] {
+			acquired = append(acquired, i)
+		}
+	}
+
+	return acquired, nil
+}
+
 func (ip *integerPool) genericAcquire(ctx context.Context, term *r.Term) (uint, error) {
 	res, err := term.Delete(r.DeleteOpts{ReturnChanges: true}).RunWrite(ip.r.queryExecutor, r.RunOpts{Context: ctx})
 	if err != nil {

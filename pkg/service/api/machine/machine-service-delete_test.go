@@ -273,7 +273,7 @@ func Test_machineServiceServer_DeleteMachine(t *testing.T) {
 
 			task, err := taskServer.Get(ctx, &adminv2.TaskServiceGetRequest{
 				TaskId: *got.Machine.Meta.DeletionTaskId,
-				Queue:  "default",
+				Queue:  task.DefaultQueueName,
 			})
 			require.NoError(t, err)
 

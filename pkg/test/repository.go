@@ -13,6 +13,7 @@ import (
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/go-ipam/api/v1/apiv1connect"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -92,6 +93,9 @@ type (
 	testOptRenewCertBeforeExpiration struct {
 		renew *time.Duration
 	}
+	testOptInjectProvisioningError struct {
+		inject bool
+	}
 )
 
 // WithPostgres if set to true a postgres database container is started, defaults to false.
@@ -141,6 +145,12 @@ func WithRenewCertBeforeExpiration(renew *time.Duration) *testOptRenewCertBefore
 	}
 }
 
+func WithInjectProvisioningError(inject bool) *testOptInjectProvisioningError {
+	return &testOptInjectProvisioningError{
+		inject: inject,
+	}
+}
+
 func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, func()) {
 	lvl := slog.LevelDebug
 	if os.Getenv("CI") != "" {
@@ -153,6 +163,8 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 		withRethink    = true
 		withHeadscale  = false
 		withContainers = true
+
+		withInjectProvisioningError = false
 
 		providerTenant            = DefaultProviderTenant
 		renewCertBeforeExpiration *time.Duration
@@ -175,6 +187,8 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 			providerTenant = o.t
 		case *testOptRenewCertBeforeExpiration:
 			renewCertBeforeExpiration = o.renew
+		case *testOptInjectProvisioningError:
+			withInjectProvisioningError = o.inject
 		default:
 			t.Errorf("unsupported test option: %T", o)
 		}
@@ -251,6 +265,7 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 		Ipam:                  ipam,
 		Task:                  task,
 		Queue:                 queue,
+		Lease:                 lease.New(log, vc, lease.Config{}),
 		Component:             vc, // Use same valkey instance as queue for tests
 		Auditing:              auditingBackend,
 		HeadscaleClient:       hc,
@@ -260,6 +275,7 @@ func StartRepositoryWithCleanup(t testing.TB, testOpts ...testOpt) (*testStore, 
 			ProviderTenant: providerTenant,
 			Issuer:         TokenIssuer,
 		},
+		TestInjectProvisioningError: withInjectProvisioningError,
 	}
 
 	repo := repository.New(config)
@@ -326,7 +342,7 @@ func (s *testStore) Cleanup(t testing.TB) {
 		require.NoError(t, err)
 	}
 
-	for i := range 99 {
+	for i := range 100 {
 		err := s.ds.AsnPool().ReleaseUniqueInteger(t.Context(), uint(i+1))
 		require.NoError(t, err)
 		err = s.ds.VrfPool().ReleaseUniqueInteger(t.Context(), uint(i+1))

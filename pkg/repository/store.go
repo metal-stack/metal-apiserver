@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/metal-stack/api/go/errorutil"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -29,19 +30,21 @@ import (
 
 type (
 	Store struct {
-		log             *slog.Logger
-		ds              generic.Datastore
-		tc              tenant.Client
-		ipam            ipamv1connect.IpamServiceClient
-		task            *task.Client
-		queue           *queue.Queue
-		component       valkey.Client
-		auditing        auditing.Auditing
-		headscaleClient *headscale.Client
-		certs           certs.CertStore
-		tokens          token.TokenStore
-		issuer          string
-		providerTenant  string
+		log                         *slog.Logger
+		ds                          generic.Datastore
+		tc                          tenant.Client
+		ipam                        ipamv1connect.IpamServiceClient
+		task                        *task.Client
+		queue                       *queue.Queue
+		lease                       *lease.Client
+		component                   valkey.Client
+		auditing                    auditing.Auditing
+		headscaleClient             *headscale.Client
+		certs                       certs.CertStore
+		tokens                      token.TokenStore
+		issuer                      string
+		providerTenant              string
+		testInjectProvisioningError bool
 	}
 
 	Config struct {
@@ -51,10 +54,14 @@ type (
 		Ipam                  ipamv1connect.IpamServiceClient
 		Task                  *task.Client
 		Queue                 *queue.Queue
+		Lease                 *lease.Client
 		Component             valkey.Client
 		Auditing              auditing.Auditing
 		HeadscaleClient       *headscale.Client
 		TokenConfig           TokenConfig
+
+		// TestInjectProvisioningError can be toggled to true for testing purposes to simulate a failing machine provisioning
+		TestInjectProvisioningError bool
 	}
 
 	TokenConfig struct {
@@ -75,19 +82,21 @@ type (
 
 func New(c Config) *Store {
 	return &Store{
-		log:             c.Log,
-		tc:              c.TenantApiserverClient,
-		ipam:            c.Ipam,
-		ds:              c.Datastore,
-		task:            c.Task,
-		queue:           c.Queue,
-		component:       c.Component,
-		auditing:        c.Auditing,
-		headscaleClient: c.HeadscaleClient,
-		certs:           c.TokenConfig.CertStore,
-		tokens:          c.TokenConfig.TokenStore,
-		issuer:          c.TokenConfig.Issuer,
-		providerTenant:  c.TokenConfig.ProviderTenant,
+		log:                         c.Log,
+		tc:                          c.TenantApiserverClient,
+		ipam:                        c.Ipam,
+		ds:                          c.Datastore,
+		task:                        c.Task,
+		queue:                       c.Queue,
+		lease:                       c.Lease,
+		component:                   c.Component,
+		auditing:                    c.Auditing,
+		headscaleClient:             c.HeadscaleClient,
+		certs:                       c.TokenConfig.CertStore,
+		tokens:                      c.TokenConfig.TokenStore,
+		issuer:                      c.TokenConfig.Issuer,
+		providerTenant:              c.TokenConfig.ProviderTenant,
+		testInjectProvisioningError: c.TestInjectProvisioningError,
 	}
 }
 

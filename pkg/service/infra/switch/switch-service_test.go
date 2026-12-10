@@ -829,6 +829,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 	tests := []struct {
 		name    string
 		m       func() *apiv2.Machine
+		spec    func() *sc.DatacenterSpec
 		mods    func() *test.Asserters
 		wantErr error
 	}{
@@ -1173,10 +1174,107 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 			},
 			wantErr: nil,
 		},
+		{
+			name: "connect machine that was already connected to one of the switches",
+			m: func() *apiv2.Machine {
+				return &apiv2.Machine{
+					Uuid: sc.Machine1,
+					Partition: &apiv2.Partition{
+						Id: sc.Partition1,
+					},
+					Hardware: &apiv2.MachineHardware{
+						Nics: []*apiv2.MachineNic{
+							{
+								Name: "lan0",
+								Neighbors: []*apiv2.MachineNic{
+									{
+										Name:       "Ethernet0",
+										Identifier: "Ethernet0",
+										Hostname:   sc.P01Rack01Switch1,
+									},
+								},
+							},
+							{
+								Name: "lan1",
+								Neighbors: []*apiv2.MachineNic{
+									{
+										Name:       "Ethernet0",
+										Identifier: "Ethernet0",
+										Hostname:   sc.P01Rack01Switch2,
+									},
+								},
+							},
+						},
+					},
+				}
+			},
+			spec: func() *sc.DatacenterSpec {
+				spec := &sc.SwitchesWithMachinesDatacenter
+				spec.Switches[0].MachineConnections = nil
+				return spec
+			},
+			mods: func() *test.Asserters {
+				return &test.Asserters{
+					Switches: func(switches map[string]*apiv2.Switch) {
+						sw := switches[sc.P01Rack01Switch1]
+						sw.MachineConnections = append(sw.MachineConnections, &apiv2.MachineConnection{
+							MachineId: sc.Machine1,
+							Nic:       sw.Nics[0],
+						})
+					},
+				}
+			},
+			wantErr: nil,
+		},
+		{
+			name: "connect machine that was already connected to a different switch fails",
+			m: func() *apiv2.Machine {
+				return &apiv2.Machine{
+					Uuid: sc.Machine1,
+					Partition: &apiv2.Partition{
+						Id: sc.Partition1,
+					},
+					Hardware: &apiv2.MachineHardware{
+						Nics: []*apiv2.MachineNic{
+							{
+								Name: "lan0",
+								Neighbors: []*apiv2.MachineNic{
+									{
+										Name:       "Ethernet0",
+										Identifier: "Ethernet0",
+										Hostname:   sc.P01Rack01Switch1,
+									},
+								},
+							},
+							{
+								Name: "lan1",
+								Neighbors: []*apiv2.MachineNic{
+									{
+										Name:       "Ethernet0",
+										Identifier: "Ethernet0",
+										Hostname:   sc.P01Rack01Switch2_1,
+									},
+								},
+							},
+						},
+					},
+				}
+			},
+			spec: func() *sc.DatacenterSpec {
+				spec := &sc.SwitchesWithMachinesDatacenter
+				spec.Switches[0].MachineConnections = nil
+				return spec
+			},
+			wantErr: errorutil.FailedPrecondition("machine wants to register at switches %v but is already connected to switches %v; if you want to migrate machine connections from one switch to another call switch migrate first", []string{sc.P01Rack01Switch1, sc.P01Rack01Switch2_1}, []string{sc.P01Rack01Switch2}),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dc.Create(&sc.SwitchesWithMachinesDatacenter)
+			spec := &sc.SwitchesWithMachinesDatacenter
+			if tt.spec != nil {
+				spec = tt.spec()
+			}
+			dc.Create(spec)
 			defer dc.Cleanup()
 
 			var m *apiv2.Machine
