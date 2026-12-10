@@ -1186,7 +1186,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1196,7 +1196,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1238,7 +1238,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1248,7 +1248,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
