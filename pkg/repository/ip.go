@@ -249,12 +249,24 @@ func (r *Store) IpCreateHandleFn(ctx context.Context, t *asynq.Task) error {
 		return err
 	}
 
+	existing, err := r.ds.IP().Find(ctx, queries.IpFilter(&apiv2.IPQuery{Uuid: &payload.AllocationUUID}))
+	if err != nil && !errorutil.IsNotFound(err) {
+		return err
+	}
+	if existing != nil {
+		r.log.Info("ip already created", "ip", existing.IPAddress, "allocation-uuid", payload.AllocationUUID)
+		return nil
+	}
+
 	var (
 		ipAddress    string
 		ipParentCidr string
 	)
 
 	if payload.SpecificIP == nil {
+		// FIXME: random allocation is not idempotent. If a previous attempt acquired an IP in the ipam
+		// but failed before storing it in the database, a retry acquires another IP and the first one
+		// remains dangling in the ipam.
 		ipAddress, ipParentCidr, err = r.allocateRandomIP(ctx, payload.Namespace, payload.NetworkPrefixes, payload.AddressFamily)
 		if err != nil {
 			return err
@@ -292,7 +304,7 @@ func (r *Store) IpCreateHandleFn(ctx context.Context, t *asynq.Task) error {
 func (r *Store) allocateSpecificIP(ctx context.Context, specificIP string, namespace *string, prefixes metal.Prefixes) (ipAddress, parentPrefixCidr string, err error) {
 	parsedIP, err := netip.ParseAddr(specificIP)
 	if err != nil {
-		return "", "", fmt.Errorf("unable to parse specific ip: %w", err)
+		return "", "", errorutil.InvalidArgument("unable to parse specific ip: %w", err)
 	}
 
 	af := metal.AddressFamilyIPv4
@@ -314,6 +326,9 @@ func (r *Store) allocateSpecificIP(ctx context.Context, specificIP string, names
 
 		resp, err := r.ipam.AcquireIP(ctx, &ipamapiv1.AcquireIPRequest{PrefixCidr: prefix.String(), Ip: &specificIP, Namespace: namespace})
 		if err != nil {
+			if errorutil.IsConflict(err) {
+				return parsedIP.String(), prefix.String(), nil
+			}
 			return "", "", err
 		}
 
