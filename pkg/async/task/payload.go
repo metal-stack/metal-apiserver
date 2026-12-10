@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	TypeIpCreate                     TaskType = "ip:create"
 	TypeIpDelete                     TaskType = "ip:delete"
 	TypeNetworkDelete                TaskType = "network:delete"
 	TypeMachineDelete                TaskType = "machine:delete"
@@ -30,14 +31,28 @@ type (
 		Type() TaskType
 	}
 
+	IPCreatePayload struct {
+		AllocationUUID  string              `json:"allocation_uuid"`
+		SpecificIP      *string             `json:"specific_ip"`
+		AddressFamily   metal.AddressFamily `json:"address_family"`
+		Namespace       *string             `json:"namespace,omitempty"`
+		Name            string              `json:"name"`
+		Description     string              `json:"description"`
+		NetworkID       string              `json:"network_id"`
+		NetworkPrefixes metal.Prefixes      `json:"network_prefixes,omitempty"`
+		ProjectID       string              `json:"project_id"`
+		IpType          metal.IPType        `json:"ip_type"`
+		Tags            []string            `json:"tags,omitempty"`
+	}
+
 	IPDeletePayload struct {
-		AllocationUUID string `json:"allocation_uuid,omitempty"`
-		IP             string `json:"ip,omitempty"`
-		Project        string `json:"project,omitempty"`
+		AllocationUUID string `json:"allocation_uuid"`
+		IP             string `json:"ip"`
+		Project        string `json:"project"`
 	}
 
 	NetworkDeletePayload struct {
-		UUID string `json:"uuid,omitempty"`
+		UUID string `json:"uuid"`
 	}
 
 	MachineDecommissionPayload struct {
@@ -135,6 +150,10 @@ type (
 		IPs []string `json:"ips,omitempty"`
 	}
 )
+
+func (p *IPCreatePayload) Type() TaskType {
+	return TypeIpCreate
+}
 
 func (p *IPDeletePayload) Type() TaskType {
 	return TypeIpDelete

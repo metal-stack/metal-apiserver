@@ -35,6 +35,7 @@ func NewServer(log *slog.Logger, store *repository.Store, redis *redis.Client) (
 	// mux maps a type to a handler
 
 	mux := asynq.NewServeMux()
+	mux.HandleFunc(string(task.TypeIpCreate), store.IpCreateHandleFn)
 	mux.HandleFunc(string(task.TypeIpDelete), store.IpDeleteHandleFn)
 	mux.HandleFunc(string(task.TypeNetworkDelete), store.NetworkDeleteHandleFn)
 	mux.HandleFunc(string(task.TypeMachineProvision), task.HandleWithConnectErr(
