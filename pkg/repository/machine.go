@@ -816,7 +816,7 @@ func (r *machineRepository) convertMachine(m *metal.Machine, l *machineLookup) (
 			})
 		}
 		nics = append(nics, &apiv2.MachineNic{
-			Mac:        string(nic.MacAddress), //nolint:staticcheck
+			Mac:        string(nic.MacAddress),
 			Name:       nic.Name,
 			Identifier: nic.Identifier,
 			Neighbors:  neighs,

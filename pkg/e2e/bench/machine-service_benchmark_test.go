@@ -171,7 +171,6 @@ func benchSwitch(name string, idx int) *apiv2.Switch {
 			Name:       fmt.Sprintf("Ethernet%d", port),
 			Identifier: fmt.Sprintf("Eth1/%d", port+1),
 			State:      &apiv2.NicState{Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP},
-			Mac:        new(benchMac(0xa0+idx, port)), // nolint:staticcheck
 		})
 	}
 
