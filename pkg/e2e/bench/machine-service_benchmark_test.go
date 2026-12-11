@@ -171,7 +171,6 @@ func benchSwitch(name string, idx int) *apiv2.Switch {
 			Name:       fmt.Sprintf("Ethernet%d", port),
 			Identifier: fmt.Sprintf("Eth1/%d", port+1),
 			State:      &apiv2.NicState{Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP},
-			Mac:        new(benchMac(0xa0+idx, port)), // nolint:staticcheck
 		})
 	}
 
@@ -208,8 +207,8 @@ func registerWaitingMachine(b *testing.B, ctx context.Context, apiClient client.
 			Cpus:   []*apiv2.MetalCPU{{Cores: 4}},
 			Disks:  []*apiv2.MachineBlockDevice{{Name: "/dev/sda", Size: 10 * 1024 * 1024 * 1024}},
 			Nics: []*apiv2.MachineNic{
-				{Name: "lan0", Mac: benchMac(0x10, i), Neighbors: []*apiv2.MachineNic{{Name: fmt.Sprintf("Ethernet%d", i), Mac: benchMac(0xa0, i), Identifier: fmt.Sprintf("Eth1/%d", i+1), Hostname: "sw1"}}},
-				{Name: "lan1", Mac: benchMac(0x11, i), Neighbors: []*apiv2.MachineNic{{Name: fmt.Sprintf("Ethernet%d", i), Mac: benchMac(0xa1, i), Identifier: fmt.Sprintf("Eth1/%d", i+1), Hostname: "sw2"}}},
+				{Name: "lan0", Mac: benchMac(0x10, i), Neighbors: []*apiv2.NeighborNic{{Name: fmt.Sprintf("Ethernet%d", i), Identifier: fmt.Sprintf("Eth1/%d", i+1), Hostname: "sw1"}}},
+				{Name: "lan1", Mac: benchMac(0x11, i), Neighbors: []*apiv2.NeighborNic{{Name: fmt.Sprintf("Ethernet%d", i), Identifier: fmt.Sprintf("Eth1/%d", i+1), Hostname: "sw2"}}},
 			},
 		},
 		Bios:      &apiv2.MachineBios{Version: "1.0"},

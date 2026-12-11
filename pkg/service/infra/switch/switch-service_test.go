@@ -256,7 +256,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 							Nic: &apiv2.SwitchNic{
 								Name:       "Ethernet0",
 								Identifier: "Ethernet0",
-								Mac:        new("11:11:11:11:11:11"), // nolint:staticcheck
 								State: &apiv2.NicState{
 									Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
 								},
@@ -267,7 +266,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 						{
 							Name:       "Ethernet0",
 							Identifier: "Ethernet0",
-							Mac:        new("11:11:11:11:11:11"),
 							State: &apiv2.NicState{
 								Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
 							},
@@ -275,7 +273,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 						{
 							Name:       "Ethernet1",
 							Identifier: "Ethernet1",
-							Mac:        new("22:22:22:22:22:22"),
 							State: &apiv2.NicState{
 								Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
 							},
@@ -303,7 +300,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 								Nic: &apiv2.SwitchNic{
 									Name:       "Ethernet0",
 									Identifier: "Ethernet0",
-									Mac:        new("11:11:11:11:11:11"), // nolint:staticcheck
 									BgpFilter:  &apiv2.BGPFilter{},
 									State: &apiv2.NicState{
 										Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
@@ -315,7 +311,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 							{
 								Name:       "Ethernet0",
 								Identifier: "Ethernet0",
-								Mac:        new("11:11:11:11:11:11"),
 								BgpFilter:  &apiv2.BGPFilter{},
 								State: &apiv2.NicState{
 									Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
@@ -324,7 +319,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 							{
 								Name:       "Ethernet1",
 								Identifier: "Ethernet1",
-								Mac:        new("22:22:22:22:22:22"),
 								BgpFilter:  &apiv2.BGPFilter{},
 								State: &apiv2.NicState{
 									Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
@@ -348,7 +342,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 						nic1 := &apiv2.SwitchNic{
 							Name:       "Ethernet0",
 							Identifier: "Ethernet0",
-							Mac:        new("11:11:11:11:11:11"), // nolint:staticcheck
 							BgpFilter:  &apiv2.BGPFilter{},
 							State: &apiv2.NicState{
 								Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
@@ -364,7 +357,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 							{
 								Name:       "Ethernet0",
 								Identifier: "Ethernet0",
-								Mac:        new("11:11:11:11:11:11"),
 								BgpFilter:  &apiv2.BGPFilter{},
 								State: &apiv2.NicState{
 									Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
@@ -373,7 +365,6 @@ func Test_switchServiceServer_Register(t *testing.T) {
 							{
 								Name:       "Ethernet1",
 								Identifier: "Ethernet1",
-								Mac:        new("22:22:22:22:22:22"),
 								BgpFilter:  &apiv2.BGPFilter{},
 								State: &apiv2.NicState{
 									Actual: apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP,
@@ -874,7 +865,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 					Hardware: &apiv2.MachineHardware{
 						Nics: []*apiv2.MachineNic{
 							{
-								Neighbors: []*apiv2.MachineNic{},
+								Neighbors: []*apiv2.NeighborNic{},
 							},
 						},
 					},
@@ -893,7 +884,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 					Hardware: &apiv2.MachineHardware{
 						Nics: []*apiv2.MachineNic{
 							{
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{Hostname: "leaf01"},
 									{Hostname: "leaf02"},
 									{Hostname: "leaf01-1"},
@@ -917,7 +908,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -927,7 +918,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -953,7 +944,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet1",
@@ -963,7 +954,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
 										Identifier: "Ethernet1",
@@ -973,7 +964,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan2",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -999,7 +990,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "swp1s1",
 										Identifier: "swp1s1",
@@ -1009,7 +1000,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1035,7 +1026,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "swp1s1",
 										Identifier: "swp1s1",
@@ -1045,7 +1036,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
 										Identifier: "Ethernet1",
@@ -1071,7 +1062,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1081,7 +1072,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1107,7 +1098,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1117,7 +1108,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1143,7 +1134,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
 										Identifier: "Ethernet1",
@@ -1153,7 +1144,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet1",
 										Identifier: "Ethernet1",
@@ -1195,7 +1186,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1205,7 +1196,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1247,7 +1238,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 						Nics: []*apiv2.MachineNic{
 							{
 								Name: "lan0",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
@@ -1257,7 +1248,7 @@ func Test_switchRepository_ConnectMachineWithSwitches(t *testing.T) {
 							},
 							{
 								Name: "lan1",
-								Neighbors: []*apiv2.MachineNic{
+								Neighbors: []*apiv2.NeighborNic{
 									{
 										Name:       "Ethernet0",
 										Identifier: "Ethernet0",
