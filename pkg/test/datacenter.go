@@ -101,38 +101,26 @@ func (dc *Datacenter) GetTestStore() *testStore {
 }
 
 func (dc *Datacenter) Create(spec *scenarios.DatacenterSpec) {
-	dc.createPartitions(spec)
-	dc.createTenantsAndMembers(spec)
-	dc.createImages(spec)
-	dc.createSizes(spec)
-	dc.createSizeReservations(spec)
-	dc.createFilesystemLayouts(spec)
-	dc.createSizeImageConstraints(spec)
-	nws := dc.createNetworks(spec)
-	dc.createIPs(spec, nws)
-	dc.createMachines(spec, nws)
-	dc.createSwitches(spec)
-	dc.createSwitchStatuses(spec)
+	copied, err := spec.DeepCopy()
+	require.NoError(dc.t, err)
+
+	dc.createPartitions(copied)
+	dc.createTenantsAndMembers(copied)
+	dc.createImages(copied)
+	dc.createSizes(copied)
+	dc.createSizeReservations(copied)
+	dc.createFilesystemLayouts(copied)
+	dc.createSizeImageConstraints(copied)
+	nws := dc.createNetworks(copied)
+	dc.createIPs(copied, nws)
+	dc.createMachines(copied, nws)
+	dc.createSwitches(copied)
+	dc.createSwitchStatuses(copied)
 
 	// this is done after creating all currentEntities because some currentEntities affect other currentEntities upon creation and we want to start of with a consistent state between database and datacenter
 	currentEntities, err := getCurrentEntities(dc.t.Context(), dc.testStore)
 	require.NoError(dc.t, err)
-	e := &Entities{}
-
-	e.Tenants = currentEntities.Tenants
-	e.Projects = currentEntities.Projects
-	e.Partitions = currentEntities.Partitions
-	e.Sizes = currentEntities.Sizes
-	e.FilesystemLayouts = currentEntities.FilesystemLayouts
-	e.Networks = currentEntities.Networks
-	e.Ips = currentEntities.Ips
-	e.Images = currentEntities.Images
-	e.Switches = currentEntities.Switches
-	e.SwitchStatuses = currentEntities.SwitchStatuses
-	e.Machines = currentEntities.Machines
-	e.AsnPool = currentEntities.AsnPool
-	e.VrfPool = currentEntities.VrfPool
-	dc.entities = e
+	dc.entities = currentEntities
 }
 
 func (dc *Datacenter) Snapshot() *Entities {

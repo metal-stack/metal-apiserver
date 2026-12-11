@@ -1,6 +1,7 @@
 package scenarios
 
 import (
+	"encoding/json/v2"
 	"testing"
 
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
@@ -119,3 +120,63 @@ type (
 		ReservedMachines []string // TODO
 	}
 )
+
+func (s *DatacenterSpec) DeepCopy() (*DatacenterSpec, error) {
+	var (
+		err    error
+		copied = &DatacenterSpec{
+			IpFns:             s.IpFns,
+			MachineFns:        s.MachineFns,
+			Partitions:        s.Partitions,
+			Tenants:           s.Tenants,
+			ProjectsPerTenant: s.ProjectsPerTenant,
+			ReservedMachines:  s.ReservedMachines,
+		}
+	)
+
+	if copied.Images, err = deepCopy(s.Images); err != nil {
+		return nil, err
+	}
+	if copied.FilesystemLayouts, err = deepCopy(s.FilesystemLayouts); err != nil {
+		return nil, err
+	}
+	if copied.Sizes, err = deepCopy(s.Sizes); err != nil {
+		return nil, err
+	}
+	if copied.SizeReservations, err = deepCopy(s.SizeReservations); err != nil {
+		return nil, err
+	}
+	if copied.SizeImageConstraints, err = deepCopy(s.SizeImageConstraints); err != nil {
+		return nil, err
+	}
+	if copied.Networks, err = deepCopy(s.Networks); err != nil {
+		return nil, err
+	}
+	if copied.IPs, err = deepCopy(s.IPs); err != nil {
+		return nil, err
+	}
+	if copied.Switches, err = deepCopy(s.Switches); err != nil {
+		return nil, err
+	}
+	if copied.SwitchStatuses, err = deepCopy(s.SwitchStatuses); err != nil {
+		return nil, err
+	}
+	if copied.Machines, err = deepCopy(s.Machines); err != nil {
+		return nil, err
+	}
+
+	return copied, nil
+}
+
+func deepCopy[T any](in T) (T, error) {
+	var out T
+	bytes, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(bytes, &out)
+	if err != nil {
+		return out, err
+	}
+	return out, nil
+}
