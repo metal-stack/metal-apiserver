@@ -126,42 +126,24 @@ func (s *DatacenterSpec) DeepCopy() (*DatacenterSpec, error) {
 	var (
 		err    error
 		copied = &DatacenterSpec{
-			IpFns:             s.IpFns,
-			MachineFns:        s.MachineFns,
-			Partitions:        s.Partitions,
-			Tenants:           s.Tenants,
-			ProjectsPerTenant: s.ProjectsPerTenant,
-			ReservedMachines:  s.ReservedMachines,
+			IpFns:                s.IpFns,
+			MachineFns:           s.MachineFns,
+			Partitions:           s.Partitions,
+			Tenants:              s.Tenants,
+			ProjectsPerTenant:    s.ProjectsPerTenant,
+			ReservedMachines:     s.ReservedMachines,
+			Images:               deepCopyMsgs(s.Images),
+			FilesystemLayouts:    deepCopyMsgs(s.FilesystemLayouts),
+			Sizes:                deepCopyMsgs(s.Sizes),
+			SizeReservations:     deepCopyMsgs(s.SizeReservations),
+			SizeImageConstraints: deepCopyMsgs(s.SizeImageConstraints),
+			Networks:             deepCopyMsgs(s.Networks),
+			IPs:                  deepCopyMsgs(s.IPs),
+			Switches:             deepCopyMsgs(s.Switches),
+			SwitchStatuses:       deepCopySwitchStatuses(s.SwitchStatuses),
 		}
 	)
 
-	if copied.Images, err = deepCopyMsgs(s.Images); err != nil {
-		return nil, err
-	}
-	if copied.FilesystemLayouts, err = deepCopyMsgs(s.FilesystemLayouts); err != nil {
-		return nil, err
-	}
-	if copied.Sizes, err = deepCopyMsgs(s.Sizes); err != nil {
-		return nil, err
-	}
-	if copied.SizeReservations, err = deepCopyMsgs(s.SizeReservations); err != nil {
-		return nil, err
-	}
-	if copied.SizeImageConstraints, err = deepCopyMsgs(s.SizeImageConstraints); err != nil {
-		return nil, err
-	}
-	if copied.Networks, err = deepCopyMsgs(s.Networks); err != nil {
-		return nil, err
-	}
-	if copied.IPs, err = deepCopyMsgs(s.IPs); err != nil {
-		return nil, err
-	}
-	if copied.Switches, err = deepCopyMsgs(s.Switches); err != nil {
-		return nil, err
-	}
-	if copied.SwitchStatuses, err = deepCopy(s.SwitchStatuses); err != nil {
-		return nil, err
-	}
 	if copied.Machines, err = deepCopy(s.Machines); err != nil {
 		return nil, err
 	}
@@ -182,10 +164,22 @@ func deepCopy[T any](in T) (T, error) {
 	return out, nil
 }
 
-func deepCopyMsgs[T proto.Message](in []T) ([]T, error) {
+func deepCopySwitchStatuses(statuses []*api.SwitchStatus) []*api.SwitchStatus {
+	var copied []*api.SwitchStatus
+	for _, s := range statuses {
+		copied = append(copied, &api.SwitchStatus{
+			ID:            s.ID,
+			LastSync:      proto.CloneOf(s.LastSync),
+			LastSyncError: proto.CloneOf(s.LastSyncError),
+		})
+	}
+	return copied
+}
+
+func deepCopyMsgs[T proto.Message](in []T) []T {
 	var out []T
 	for _, v := range in {
 		out = append(out, proto.CloneOf(v))
 	}
-	return out, nil
+	return out
 }
