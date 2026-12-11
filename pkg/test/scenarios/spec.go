@@ -1,7 +1,7 @@
 package scenarios
 
 import (
-	"encoding/json/v2"
+	"encoding/json"
 	"testing"
 
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
