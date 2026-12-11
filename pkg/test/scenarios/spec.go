@@ -1,12 +1,14 @@
 package scenarios
 
 import (
+	"encoding/json/v2"
 	"testing"
 
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -119,3 +121,65 @@ type (
 		ReservedMachines []string // TODO
 	}
 )
+
+func (s *DatacenterSpec) DeepCopy() (*DatacenterSpec, error) {
+	var (
+		err    error
+		copied = &DatacenterSpec{
+			IpFns:                s.IpFns,
+			MachineFns:           s.MachineFns,
+			Partitions:           s.Partitions,
+			Tenants:              s.Tenants,
+			ProjectsPerTenant:    s.ProjectsPerTenant,
+			ReservedMachines:     s.ReservedMachines,
+			Images:               deepCopyMsgs(s.Images),
+			FilesystemLayouts:    deepCopyMsgs(s.FilesystemLayouts),
+			Sizes:                deepCopyMsgs(s.Sizes),
+			SizeReservations:     deepCopyMsgs(s.SizeReservations),
+			SizeImageConstraints: deepCopyMsgs(s.SizeImageConstraints),
+			Networks:             deepCopyMsgs(s.Networks),
+			IPs:                  deepCopyMsgs(s.IPs),
+			Switches:             deepCopyMsgs(s.Switches),
+			SwitchStatuses:       deepCopySwitchStatuses(s.SwitchStatuses),
+		}
+	)
+
+	if copied.Machines, err = deepCopy(s.Machines); err != nil {
+		return nil, err
+	}
+
+	return copied, nil
+}
+
+func deepCopy[T any](in T) (T, error) {
+	var out T
+	bytes, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(bytes, &out)
+	if err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func deepCopySwitchStatuses(statuses []*api.SwitchStatus) []*api.SwitchStatus {
+	var copied []*api.SwitchStatus
+	for _, s := range statuses {
+		copied = append(copied, &api.SwitchStatus{
+			ID:            s.ID,
+			LastSync:      proto.CloneOf(s.LastSync),
+			LastSyncError: proto.CloneOf(s.LastSyncError),
+		})
+	}
+	return copied
+}
+
+func deepCopyMsgs[T proto.Message](in []T) []T {
+	var out []T
+	for _, v := range in {
+		out = append(out, proto.CloneOf(v))
+	}
+	return out
+}
