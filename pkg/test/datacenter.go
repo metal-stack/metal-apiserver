@@ -2,8 +2,9 @@ package test
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
@@ -524,44 +526,47 @@ func (e *Entities) deepCopy() (*Entities, error) {
 		err    error
 	)
 
-	if copied.Tenants, err = deepCopy(e.Tenants); err != nil {
+	if copied.Tenants, err = deepCopyMsgMaps(e.Tenants); err != nil {
 		return nil, err
 	}
 	if copied.Projects, err = deepCopy(e.Projects); err != nil {
 		return nil, err
 	}
-	if copied.Partitions, err = deepCopy(e.Partitions); err != nil {
+	if copied.Partitions, err = deepCopyMsgMaps(e.Partitions); err != nil {
 		return nil, err
 	}
-	if copied.Sizes, err = deepCopy(e.Sizes); err != nil {
+	if copied.Sizes, err = deepCopyMsgMaps(e.Sizes); err != nil {
 		return nil, err
 	}
-	if copied.FilesystemLayouts, err = deepCopy(e.FilesystemLayouts); err != nil {
+	if copied.FilesystemLayouts, err = deepCopyMsgMaps(e.FilesystemLayouts); err != nil {
 		return nil, err
 	}
-	if copied.Networks, err = deepCopy(e.Networks); err != nil {
+	if copied.Networks, err = deepCopyMsgMaps(e.Networks); err != nil {
 		return nil, err
 	}
-	if copied.Ips, err = deepCopy(e.Ips); err != nil {
+	if copied.Ips, err = deepCopyMsgMaps(e.Ips); err != nil {
 		return nil, err
 	}
-	if copied.Images, err = deepCopy(e.Images); err != nil {
+	if copied.Images, err = deepCopyMsgMaps(e.Images); err != nil {
 		return nil, err
 	}
-	if copied.Switches, err = deepCopy(e.Switches); err != nil {
+	if copied.Switches, err = deepCopyMsgMaps(e.Switches); err != nil {
 		return nil, err
 	}
-	if copied.SwitchStatuses, err = deepCopy(e.SwitchStatuses); err != nil {
+	if copied.Machines, err = deepCopyMsgMaps(e.Machines); err != nil {
 		return nil, err
 	}
-	if copied.Machines, err = deepCopy(e.Machines); err != nil {
-		return nil, err
+	if e.AsnPool != nil {
+		copied.AsnPool = map[uint]struct{}{}
+		maps.Copy(copied.AsnPool, e.AsnPool)
 	}
-	if copied.AsnPool, err = deepCopy(e.AsnPool); err != nil {
-		return nil, err
+	if e.VrfPool != nil {
+		copied.VrfPool = map[uint]struct{}{}
+		maps.Copy(copied.VrfPool, e.VrfPool)
 	}
-	if copied.VrfPool, err = deepCopy(e.VrfPool); err != nil {
-		return nil, err
+	if e.SwitchStatuses != nil {
+		copied.SwitchStatuses = map[string]*metal.SwitchStatus{}
+		maps.Copy(copied.SwitchStatuses, e.SwitchStatuses)
 	}
 
 	return copied, nil
@@ -576,6 +581,17 @@ func deepCopy[T any](in T) (T, error) {
 	err = json.Unmarshal(bytes, &out)
 	if err != nil {
 		return out, err
+	}
+	return out, nil
+}
+
+func deepCopyMsgMaps[T proto.Message](in map[string]T) (map[string]T, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := map[string]T{}
+	for k, v := range in {
+		out[k] = proto.CloneOf(v)
 	}
 	return out, nil
 }

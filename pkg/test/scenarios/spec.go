@@ -1,13 +1,14 @@
 package scenarios
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -134,28 +135,28 @@ func (s *DatacenterSpec) DeepCopy() (*DatacenterSpec, error) {
 		}
 	)
 
-	if copied.Images, err = deepCopy(s.Images); err != nil {
+	if copied.Images, err = deepCopyMsgs(s.Images); err != nil {
 		return nil, err
 	}
-	if copied.FilesystemLayouts, err = deepCopy(s.FilesystemLayouts); err != nil {
+	if copied.FilesystemLayouts, err = deepCopyMsgs(s.FilesystemLayouts); err != nil {
 		return nil, err
 	}
-	if copied.Sizes, err = deepCopy(s.Sizes); err != nil {
+	if copied.Sizes, err = deepCopyMsgs(s.Sizes); err != nil {
 		return nil, err
 	}
-	if copied.SizeReservations, err = deepCopy(s.SizeReservations); err != nil {
+	if copied.SizeReservations, err = deepCopyMsgs(s.SizeReservations); err != nil {
 		return nil, err
 	}
-	if copied.SizeImageConstraints, err = deepCopy(s.SizeImageConstraints); err != nil {
+	if copied.SizeImageConstraints, err = deepCopyMsgs(s.SizeImageConstraints); err != nil {
 		return nil, err
 	}
-	if copied.Networks, err = deepCopy(s.Networks); err != nil {
+	if copied.Networks, err = deepCopyMsgs(s.Networks); err != nil {
 		return nil, err
 	}
-	if copied.IPs, err = deepCopy(s.IPs); err != nil {
+	if copied.IPs, err = deepCopyMsgs(s.IPs); err != nil {
 		return nil, err
 	}
-	if copied.Switches, err = deepCopy(s.Switches); err != nil {
+	if copied.Switches, err = deepCopyMsgs(s.Switches); err != nil {
 		return nil, err
 	}
 	if copied.SwitchStatuses, err = deepCopy(s.SwitchStatuses); err != nil {
@@ -177,6 +178,14 @@ func deepCopy[T any](in T) (T, error) {
 	err = json.Unmarshal(bytes, &out)
 	if err != nil {
 		return out, err
+	}
+	return out, nil
+}
+
+func deepCopyMsgs[T proto.Message](in []T) ([]T, error) {
+	var out []T
+	for _, v := range in {
+		out = append(out, proto.CloneOf(v))
 	}
 	return out, nil
 }
