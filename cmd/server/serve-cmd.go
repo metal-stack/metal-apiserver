@@ -89,6 +89,8 @@ func newServeCmd() *cli.Command {
 			componentExpirationFlag,
 			secureCookieFlag,
 			redirectUrlsFlag,
+			metalStackReleaseVersionFlag,
+			metalConsolePortFlag,
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			log, err := createLogger(cmd)

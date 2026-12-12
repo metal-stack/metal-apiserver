@@ -37,16 +37,19 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 	tests := []struct {
 		name    string
 		prepare func(t *testing.T)
-		want    *adminv2.EnvironmentServiceGetResponse
+		want    func(uuid string) *adminv2.EnvironmentServiceGetResponse
 		wantErr error
 	}{
 		{
 			name: "environment is created on first access",
-			want: &adminv2.EnvironmentServiceGetResponse{
-				Environment: &apiv2.Environment{
-					AfterLoginUrl:    new(afterLoginURL),
-					MetalConsolePort: new(consolePort),
-				},
+			want: func(uuid string) *adminv2.EnvironmentServiceGetResponse {
+				return &adminv2.EnvironmentServiceGetResponse{
+					Environment: &apiv2.Environment{
+						Uuid:             uuid,
+						AfterLoginUrl:    new(afterLoginURL),
+						MetalConsolePort: new(consolePort),
+					},
+				}
 			},
 		},
 		{
@@ -68,13 +71,16 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: &adminv2.EnvironmentServiceGetResponse{
-				Environment: &apiv2.Environment{
-					Description:      "production environment",
-					ContactDetails:   new("support@metal-stack.io"),
-					AfterLoginUrl:    new(afterLoginURL),
-					MetalConsolePort: new(consolePort),
-				},
+			want: func(uuid string) *adminv2.EnvironmentServiceGetResponse {
+				return &adminv2.EnvironmentServiceGetResponse{
+					Environment: &apiv2.Environment{
+						Uuid:             uuid,
+						Description:      "production environment",
+						ContactDetails:   new("support@metal-stack.io"),
+						AfterLoginUrl:    new(afterLoginURL),
+						MetalConsolePort: new(consolePort),
+					},
+				}
 			},
 		},
 	}
@@ -91,7 +97,17 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 			if diff := cmp.Diff(tt.wantErr, err, errorutil.ConnectErrorComparer()); diff != "" {
 				t.Errorf("diff = %s", diff)
 			}
-			if diff := cmp.Diff(tt.want, got, protocmp.Transform()); diff != "" {
+			// the uuid is generated when the environment is created lazily on first access,
+			// it must match the one stored in the repository
+			env, err := testStore.Environment().Get(ctx, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.Uuid == "" {
+				t.Fatal("expected environment uuid to be set")
+			}
+
+			if diff := cmp.Diff(tt.want(env.Uuid), got, protocmp.Transform()); diff != "" {
 				t.Errorf("environmentServiceServer.Get() diff = %s", diff)
 			}
 		})
@@ -198,6 +214,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 			request: func() *adminv2.EnvironmentServiceUpdateRequest {
 				return &adminv2.EnvironmentServiceUpdateRequest{
 					Uuid:           id,
+					Name:           new("staging"),
 					Description:    new("staging environment"),
 					ContactDetails: new("ops@metal-stack.io"),
 					UpdateMeta: &apiv2.UpdateMeta{
@@ -208,6 +225,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 			want: &adminv2.EnvironmentServiceUpdateResponse{
 				Environment: &apiv2.Environment{
 					Uuid:           id,
+					Name:           "staging",
 					Description:    "staging environment",
 					ContactDetails: new("ops@metal-stack.io"),
 					Meta:           &apiv2.Meta{Generation: 3},
@@ -246,6 +264,8 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 	}
 	want := &adminv2.EnvironmentServiceGetResponse{
 		Environment: &apiv2.Environment{
+			Uuid:             id,
+			Name:             "staging",
 			Description:      "staging environment",
 			ContactDetails:   new("ops@metal-stack.io"),
 			AfterLoginUrl:    new(afterLoginURL),

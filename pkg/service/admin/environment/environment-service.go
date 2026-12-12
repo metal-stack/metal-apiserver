@@ -40,6 +40,7 @@ func (e *environmentServiceServer) Get(ctx context.Context, _ *adminv2.Environme
 
 	return &adminv2.EnvironmentServiceGetResponse{
 		Environment: &apiv2.Environment{
+			Uuid:             env.Uuid,
 			Name:             env.Name,
 			Description:      env.Description,
 			ContactDetails:   env.ContactDetails,
