@@ -198,6 +198,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 			request: func() *adminv2.EnvironmentServiceUpdateRequest {
 				return &adminv2.EnvironmentServiceUpdateRequest{
 					Uuid:           id,
+					Name:           new("staging"),
 					Description:    new("staging environment"),
 					ContactDetails: new("ops@metal-stack.io"),
 					UpdateMeta: &apiv2.UpdateMeta{
@@ -208,6 +209,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 			want: &adminv2.EnvironmentServiceUpdateResponse{
 				Environment: &apiv2.Environment{
 					Uuid:           id,
+					Name:           "staging",
 					Description:    "staging environment",
 					ContactDetails: new("ops@metal-stack.io"),
 					Meta:           &apiv2.Meta{Generation: 3},
@@ -246,6 +248,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 	}
 	want := &adminv2.EnvironmentServiceGetResponse{
 		Environment: &apiv2.Environment{
+			Name:             "staging",
 			Description:      "staging environment",
 			ContactDetails:   new("ops@metal-stack.io"),
 			AfterLoginUrl:    new(afterLoginURL),

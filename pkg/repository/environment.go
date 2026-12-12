@@ -65,6 +65,9 @@ func (r *environmentRepository) validateUpdate(_ context.Context, _ *adminv2.Env
 }
 
 func (r *environmentRepository) update(ctx context.Context, e *metal.Environment, rq *adminv2.EnvironmentServiceUpdateRequest) (*metal.Environment, error) {
+	if rq.Name != nil {
+		e.Name = *rq.Name
+	}
 	if rq.Description != nil {
 		e.Description = *rq.Description
 	}
