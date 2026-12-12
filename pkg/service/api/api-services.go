@@ -19,6 +19,7 @@ import (
 
 	ipamv1connect "github.com/metal-stack/go-ipam/api/v1/apiv1connect"
 	"github.com/metal-stack/metal-apiserver/pkg/service/api/audit"
+	"github.com/metal-stack/metal-apiserver/pkg/service/api/environment"
 	"github.com/metal-stack/metal-apiserver/pkg/service/api/filesystem"
 	"github.com/metal-stack/metal-apiserver/pkg/service/api/health"
 	"github.com/metal-stack/metal-apiserver/pkg/service/api/image"
@@ -43,21 +44,24 @@ import (
 )
 
 type Config struct {
-	Log                *slog.Logger
-	Datastore          generic.Datastore
-	Repository         *repository.Store
-	TenantClient       tenantclient.Client
-	IpamClient         ipamv1connect.IpamServiceClient
-	Mux                *http.ServeMux
-	Interceptors       connect.HandlerOption
-	ProjectInviteStore invite.ProjectInviteStore
-	TenantInviteStore  invite.TenantInviteStore
-	TokenStore         tokencommon.TokenStore
-	CertStore          certs.CertStore
-	AuditSearchBackend auditing.Auditing
-	Valkey             valkey.Client
-	AuditBackends      []auditing.Auditing
-	HeadscaleClient    *headscale.Client
+	Log                      *slog.Logger
+	Datastore                generic.Datastore
+	Repository               *repository.Store
+	TenantClient             tenantclient.Client
+	IpamClient               ipamv1connect.IpamServiceClient
+	Mux                      *http.ServeMux
+	Interceptors             connect.HandlerOption
+	ProjectInviteStore       invite.ProjectInviteStore
+	TenantInviteStore        invite.TenantInviteStore
+	TokenStore               tokencommon.TokenStore
+	CertStore                certs.CertStore
+	AuditSearchBackend       auditing.Auditing
+	Valkey                   valkey.Client
+	AuditBackends            []auditing.Auditing
+	HeadscaleClient          *headscale.Client
+	MetalStackReleaseVersion string
+	MetalConsolePort         uint32
+	AfterLoginURL            string
 
 	ServerHttpURL  string
 	ProviderTenant string
@@ -96,7 +100,8 @@ func ApiServices(ctx context.Context, cfg Config) error {
 			Log:  cfg.Log,
 			Repo: cfg.Repository,
 		})
-		versionService = version.New(version.Config{Log: cfg.Log})
+		versionService     = version.New(version.Config{Log: cfg.Log, MetalStackReleaseVersion: cfg.MetalStackReleaseVersion})
+		environmentService = environment.New(environment.Config{Log: cfg.Log, Repo: cfg.Repository, MetalConsolePort: cfg.MetalConsolePort, AfterLoginURL: cfg.AfterLoginURL})
 	)
 
 	healthService, err := health.New(health.Config{
@@ -135,6 +140,7 @@ func ApiServices(ctx context.Context, cfg Config) error {
 	cfg.Mux.Handle(apiv2connect.NewTokenServiceHandler(tokenService, cfg.Interceptors))
 	cfg.Mux.Handle(apiv2connect.NewUserServiceHandler(userService, cfg.Interceptors))
 	cfg.Mux.Handle(apiv2connect.NewVersionServiceHandler(versionService, cfg.Interceptors))
+	cfg.Mux.Handle(apiv2connect.NewEnvironmentServiceHandler(environmentService, cfg.Interceptors))
 
 	return nil
 }

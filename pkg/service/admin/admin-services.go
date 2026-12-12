@@ -12,6 +12,7 @@ import (
 
 	auditadmin "github.com/metal-stack/metal-apiserver/pkg/service/admin/audit"
 	componentadmin "github.com/metal-stack/metal-apiserver/pkg/service/admin/component"
+	environmentadmin "github.com/metal-stack/metal-apiserver/pkg/service/admin/environment"
 	filesystemadmin "github.com/metal-stack/metal-apiserver/pkg/service/admin/filesystem"
 	housekeepingadmin "github.com/metal-stack/metal-apiserver/pkg/service/admin/housekeeping"
 	imageadmin "github.com/metal-stack/metal-apiserver/pkg/service/admin/image"
@@ -31,12 +32,15 @@ import (
 )
 
 type Config struct {
-	Log                *slog.Logger
-	Repository         *repository.Store
-	Mux                *http.ServeMux
-	Interceptors       connect.HandlerOption
-	InviteStore        invite.TenantInviteStore
-	AuditSearchBackend auditing.Auditing
+	Log                      *slog.Logger
+	Repository               *repository.Store
+	Mux                      *http.ServeMux
+	Interceptors             connect.HandlerOption
+	InviteStore              invite.TenantInviteStore
+	AuditSearchBackend       auditing.Auditing
+	MetalStackReleaseVersion string
+	MetalConsolePort         uint32
+	AfterLoginURL            string
 }
 
 func AdminServices(cfg Config) {
@@ -57,6 +61,7 @@ func AdminServices(cfg Config) {
 		adminSizeService                = sizeadmin.New(sizeadmin.Config{Log: cfg.Log, Repo: cfg.Repository})
 		adminSwitchService              = switchadmin.New(switchadmin.Config{Log: cfg.Log, Repo: cfg.Repository})
 		adminTaskService                = taskadmin.New(taskadmin.Config{Log: cfg.Log, Repo: cfg.Repository})
+		adminEnvironmentService         = environmentadmin.New(environmentadmin.Config{Log: cfg.Log, Repo: cfg.Repository, MetalConsolePort: cfg.MetalConsolePort, AfterLoginURL: cfg.AfterLoginURL})
 		adminTenantService              = tenantadmin.New(tenantadmin.Config{
 			Log:         cfg.Log,
 			Repo:        cfg.Repository,
@@ -90,4 +95,5 @@ func AdminServices(cfg Config) {
 	cfg.Mux.Handle(adminv2connect.NewTenantServiceHandler(adminTenantService, cfg.Interceptors))
 	cfg.Mux.Handle(adminv2connect.NewTokenServiceHandler(adminTokenService, cfg.Interceptors))
 	cfg.Mux.Handle(adminv2connect.NewVPNServiceHandler(adminVPNService, cfg.Interceptors))
+	cfg.Mux.Handle(adminv2connect.NewEnvironmentServiceHandler(adminEnvironmentService, cfg.Interceptors))
 }

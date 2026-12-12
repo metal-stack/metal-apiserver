@@ -73,6 +73,8 @@ type Config struct {
 	BMCSuperuserPassword                string
 	HeadscaleClient                     *headscale.Client
 	ComponentExpiration                 time.Duration
+	MetalStackReleaseVersion            string
+	MetalConsolePort                    uint
 }
 
 type RedisConfig struct {
@@ -174,23 +176,26 @@ func New(ctx context.Context, log *slog.Logger, c Config) (*http.ServeMux, error
 	mux := http.NewServeMux()
 
 	err = api.ApiServices(ctx, api.Config{
-		Log:                log,
-		Repository:         c.Repository,
-		Datastore:          c.Datastore,
-		IpamClient:         c.IpamClient,
-		TenantClient:       c.TenantClient,
-		Mux:                mux,
-		Interceptors:       interceptors,
-		ProjectInviteStore: projectInviteStore,
-		TenantInviteStore:  tenantInviteStore,
-		TokenStore:         tokenStore,
-		CertStore:          certStore,
-		AuditSearchBackend: c.AuditSearchBackend,
-		Valkey:             c.RedisConfig.ComponentClient,
-		ServerHttpURL:      c.ServerHttpURL,
-		ProviderTenant:     c.ProviderTenant,
-		AuditBackends:      c.AuditBackends,
-		HeadscaleClient:    c.HeadscaleClient,
+		Log:                      log,
+		Repository:               c.Repository,
+		Datastore:                c.Datastore,
+		IpamClient:               c.IpamClient,
+		TenantClient:             c.TenantClient,
+		Mux:                      mux,
+		Interceptors:             interceptors,
+		ProjectInviteStore:       projectInviteStore,
+		TenantInviteStore:        tenantInviteStore,
+		TokenStore:               tokenStore,
+		CertStore:                certStore,
+		AuditSearchBackend:       c.AuditSearchBackend,
+		Valkey:                   c.RedisConfig.ComponentClient,
+		ServerHttpURL:            c.ServerHttpURL,
+		ProviderTenant:           c.ProviderTenant,
+		AuditBackends:            c.AuditBackends,
+		HeadscaleClient:          c.HeadscaleClient,
+		MetalStackReleaseVersion: c.MetalStackReleaseVersion,
+		MetalConsolePort:         uint32(c.MetalConsolePort),
+		AfterLoginURL:            c.FrontEndUrl,
 	})
 	if err != nil {
 		return nil, err
@@ -203,6 +208,8 @@ func New(ctx context.Context, log *slog.Logger, c Config) (*http.ServeMux, error
 		Interceptors:       adminInterceptors,
 		InviteStore:        tenantInviteStore,
 		AuditSearchBackend: c.AuditSearchBackend,
+		MetalConsolePort:   uint32(c.MetalConsolePort),
+		AfterLoginURL:      c.FrontEndUrl,
 	})
 
 	infra.InfraServices(infra.Config{

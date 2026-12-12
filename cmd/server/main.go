@@ -18,6 +18,12 @@ const (
 )
 
 var (
+	metalStackReleaseVersionFlag = &cli.StringFlag{
+		Name:    "metal-stack-release-version",
+		Value:   "develop",
+		Usage:   "metal-stack release version",
+		Sources: cli.EnvVars("METAL_STACK_RELEASE_VERSION"),
+	}
 	httpServerEndpointFlag = &cli.StringFlag{
 		Name:    "http-server-endpoint",
 		Value:   "localhost:8081",
@@ -42,6 +48,18 @@ var (
 		Usage:   "allowed redirect urls after login",
 		Sources: cli.EnvVars("REDIRECT_URLS"),
 	}
+	frontEndUrlFlag = &cli.StringFlag{
+		Name:    "front-end-url",
+		Value:   "https://metal-stack.io",
+		Usage:   "URL of the frontend (metalctl)",
+		Sources: cli.EnvVars("FRONT_END_URL"),
+	}
+	metalConsolePortFlag = &cli.UintFlag{
+		Name:    "metal-console-port",
+		Value:   5222,
+		Usage:   "port where metal-console listen to for incoming ssh connections",
+		Sources: cli.EnvVars("METAL_CONSOLE_PORT"),
+	}
 	sessionSecretFlag = &cli.StringFlag{
 		Name:     "session-secret",
 		Value:    "",
@@ -54,12 +72,6 @@ var (
 			}
 			return nil
 		},
-	}
-	frontEndUrlFlag = &cli.StringFlag{
-		Name:    "front-end-url",
-		Value:   "https://metal-stack.io",
-		Usage:   "URL of the frontend (metalctl)",
-		Sources: cli.EnvVars("FRONT_END_URL"),
 	}
 	oidcClientIdFlag = &cli.StringFlag{
 		Name:     "oidc-client-id",
