@@ -14,24 +14,26 @@ import (
 func Test_versionServiceServer_Get(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name     string
-		ctx      context.Context
-		req      *apiv2.VersionServiceGetRequest
-		log      *slog.Logger
-		revision string
-		version  string
-		want     *apiv2.VersionServiceGetResponse
-		wantErr  bool
+		name              string
+		ctx               context.Context
+		req               *apiv2.VersionServiceGetRequest
+		log               *slog.Logger
+		revision          string
+		version           string
+		metalStackVersion string
+		want              *apiv2.VersionServiceGetResponse
+		wantErr           bool
 	}{
 		{
-			name:     "simple",
-			ctx:      t.Context(),
-			req:      &apiv2.VersionServiceGetRequest{},
-			revision: "abc",
-			version:  "v0.0.1",
-			log:      slog.Default(),
-			want:     &apiv2.VersionServiceGetResponse{Version: &apiv2.Version{Version: "v0.0.1", Revision: "abc"}},
-			wantErr:  false,
+			name:              "simple",
+			ctx:               t.Context(),
+			req:               &apiv2.VersionServiceGetRequest{},
+			revision:          "abc",
+			version:           "v0.0.1",
+			metalStackVersion: "v1.16.1",
+			log:               slog.Default(),
+			want:              &apiv2.VersionServiceGetResponse{Version: &apiv2.Version{Version: "v0.0.1", Revision: "abc", MetalStackReleaseVersion: "v1.16.1"}},
+			wantErr:           false,
 		},
 	}
 	for _, tt := range tests {
@@ -39,7 +41,8 @@ func Test_versionServiceServer_Get(t *testing.T) {
 			v.Revision = tt.revision
 			v.Version = tt.version
 			a := &versionServiceServer{
-				log: tt.log,
+				log:                      tt.log,
+				metalStackReleaseVersion: tt.metalStackVersion,
 			}
 			if tt.wantErr == false {
 				// Execute proto based validation

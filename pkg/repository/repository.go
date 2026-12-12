@@ -155,6 +155,10 @@ type (
 		Repository[*partitionRepository, *apiv2.Partition, *adminv2.PartitionServiceCreateRequest, *adminv2.PartitionServiceUpdateRequest, *apiv2.PartitionQuery]
 	}
 
+	Environment interface {
+		Repository[*environmentRepository, *apiv2.Environment, any, *adminv2.EnvironmentServiceUpdateRequest, any]
+	}
+
 	Switch interface {
 		Repository[*switchRepository, *apiv2.Switch, *api.SwitchServiceCreateRequest, *adminv2.SwitchServiceUpdateRequest, *apiv2.SwitchQuery]
 	}

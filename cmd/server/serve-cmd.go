@@ -213,6 +213,8 @@ func newServeCmd() *cli.Command {
 				BMCSuperuserPassword:                cmd.String(bmcSuperuserPasswordFlag.Name),
 				HeadscaleClient:                     hc,
 				ComponentExpiration:                 cmd.Duration(componentExpirationFlag.Name),
+				MetalStackReleaseVersion:            cmd.String(metalStackReleaseVersionFlag.Name),
+				MetalConsolePort:                    cmd.Uint(metalConsolePortFlag.Name),
 			}
 
 			err = repo.Tenant().AdditionalMethods().EnsureProviderTenant(ctx, c.ProviderTenant)

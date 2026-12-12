@@ -334,6 +334,17 @@ func (s *Store) Partition() Partition {
 	}
 }
 
+func (s *Store) Environment() Environment {
+	repository := &environmentRepository{
+		s: s,
+	}
+
+	return &store[*environmentRepository, *metal.Environment, *apiv2.Environment, any, *adminv2.EnvironmentServiceUpdateRequest, any]{
+		repository: repository,
+		typed:      repository,
+	}
+}
+
 func (s *Store) Switch() Switch {
 	repository := &switchRepository{
 		s: s,
