@@ -2895,7 +2895,7 @@ func Test_validatePermissions(t *testing.T) {
 				{
 					Visibility: &apiv2.PermissionsByVisibility_Public{
 						Public: &apiv2.PublicPermissions{
-							Methods: []string{"/metalstack.api.v2.HealthService/Get"},
+							Methods: []string{"/metalstack.api.v2.MethodService/List"},
 						},
 					},
 				},
