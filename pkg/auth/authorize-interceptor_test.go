@@ -493,22 +493,11 @@ func Test_authorizeInterceptor_WrapUnary(t *testing.T) {
 			wantErr: errorutil.PermissionDenied("access to:\"/metalstack.api.v2.IPService/Create\" is not allowed because it is not part of the token permissions"),
 		},
 		{
-			name:    "version service allowed without token because it is public visibility",
-			method:  apiv2connect.VersionServiceGetProcedure,
-			handler: handler[apiv2.VersionServiceGetRequest, apiv2.VersionServiceGetResponse](),
+			name:    "method service allowed without token because it is public visibility",
+			method:  apiv2connect.MethodServiceListProcedure,
+			handler: handler[apiv2.MethodServiceListRequest, apiv2.MethodServiceListResponse](),
 			reqFn: func(ctx context.Context, c client.Client) error {
-				_, err := c.Apiv2().Version().Get(ctx, &apiv2.VersionServiceGetRequest{})
-				return err
-			},
-			token:   nil,
-			wantErr: nil,
-		},
-		{
-			name:    "health service allowed without token because it is public visibility",
-			method:  apiv2connect.HealthServiceGetProcedure,
-			handler: handler[apiv2.HealthServiceGetRequest, apiv2.HealthServiceGetResponse](),
-			reqFn: func(ctx context.Context, c client.Client) error {
-				_, err := c.Apiv2().Health().Get(ctx, &apiv2.HealthServiceGetRequest{})
+				_, err := c.Apiv2().Method().List(ctx, &apiv2.MethodServiceListRequest{})
 				return err
 			},
 			token:   nil,

@@ -26,12 +26,6 @@ func Test_authorizer_allowed(t *testing.T) {
 		wantErr            error
 	}{
 		{
-			name:    "nil token, access to public endpoint allowed",
-			token:   nil,
-			method:  apiv2connect.VersionServiceGetProcedure,
-			wantErr: nil,
-		},
-		{
 			name:    "nil token, access to non public endpoint is not allowed",
 			token:   nil,
 			method:  "/metalstack.api.v2.PartitionService/List",
@@ -464,9 +458,9 @@ func Test_authorizer_allowed(t *testing.T) {
 			wantErr: nil,
 		},
 		{
-			name:    "nil token on public version method allowed",
+			name:    "nil token on public method method allowed",
 			token:   nil,
-			method:  apiv2connect.VersionServiceGetProcedure,
+			method:  apiv2connect.MethodServiceListProcedure,
 			wantErr: nil,
 		},
 		{
