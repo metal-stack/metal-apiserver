@@ -1,14 +1,13 @@
 package scenarios
 
 import (
-	"encoding/json/v2"
 	"testing"
 
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
-	"google.golang.org/protobuf/proto"
+	"github.com/metal-stack/metal-apiserver/pkg/test/deepcopy"
 )
 
 const (
@@ -132,54 +131,21 @@ func (s *DatacenterSpec) DeepCopy() (*DatacenterSpec, error) {
 			Tenants:              s.Tenants,
 			ProjectsPerTenant:    s.ProjectsPerTenant,
 			ReservedMachines:     s.ReservedMachines,
-			Images:               deepCopyMsgs(s.Images),
-			FilesystemLayouts:    deepCopyMsgs(s.FilesystemLayouts),
-			Sizes:                deepCopyMsgs(s.Sizes),
-			SizeReservations:     deepCopyMsgs(s.SizeReservations),
-			SizeImageConstraints: deepCopyMsgs(s.SizeImageConstraints),
-			Networks:             deepCopyMsgs(s.Networks),
-			IPs:                  deepCopyMsgs(s.IPs),
-			Switches:             deepCopyMsgs(s.Switches),
-			SwitchStatuses:       deepCopySwitchStatuses(s.SwitchStatuses),
+			Images:               deepcopy.DeepCopyMsgs(s.Images),
+			FilesystemLayouts:    deepcopy.DeepCopyMsgs(s.FilesystemLayouts),
+			Sizes:                deepcopy.DeepCopyMsgs(s.Sizes),
+			SizeReservations:     deepcopy.DeepCopyMsgs(s.SizeReservations),
+			SizeImageConstraints: deepcopy.DeepCopyMsgs(s.SizeImageConstraints),
+			Networks:             deepcopy.DeepCopyMsgs(s.Networks),
+			IPs:                  deepcopy.DeepCopyMsgs(s.IPs),
+			Switches:             deepcopy.DeepCopyMsgs(s.Switches),
+			SwitchStatuses:       deepcopy.DeepCopySwitchStatuses(s.SwitchStatuses),
 		}
 	)
 
-	if copied.Machines, err = deepCopy(s.Machines); err != nil {
+	if copied.Machines, err = deepcopy.DeepCopy(s.Machines); err != nil {
 		return nil, err
 	}
 
 	return copied, nil
-}
-
-func deepCopy[T any](in T) (T, error) {
-	var out T
-	bytes, err := json.Marshal(in)
-	if err != nil {
-		return out, err
-	}
-	err = json.Unmarshal(bytes, &out)
-	if err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-func deepCopySwitchStatuses(statuses []*api.SwitchStatus) []*api.SwitchStatus {
-	var copied []*api.SwitchStatus
-	for _, s := range statuses {
-		copied = append(copied, &api.SwitchStatus{
-			ID:            s.ID,
-			LastSync:      proto.CloneOf(s.LastSync),
-			LastSyncError: proto.CloneOf(s.LastSyncError),
-		})
-	}
-	return copied
-}
-
-func deepCopyMsgs[T proto.Message](in []T) []T {
-	var out []T
-	for _, v := range in {
-		out = append(out, proto.CloneOf(v))
-	}
-	return out
 }
