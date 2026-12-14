@@ -2,8 +2,8 @@ package test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +16,7 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
+	"github.com/metal-stack/metal-apiserver/pkg/test/deepcopy"
 	"github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -101,38 +102,26 @@ func (dc *Datacenter) GetTestStore() *testStore {
 }
 
 func (dc *Datacenter) Create(spec *scenarios.DatacenterSpec) {
-	dc.createPartitions(spec)
-	dc.createTenantsAndMembers(spec)
-	dc.createImages(spec)
-	dc.createSizes(spec)
-	dc.createSizeReservations(spec)
-	dc.createFilesystemLayouts(spec)
-	dc.createSizeImageConstraints(spec)
-	nws := dc.createNetworks(spec)
-	dc.createIPs(spec, nws)
-	dc.createMachines(spec, nws)
-	dc.createSwitches(spec)
-	dc.createSwitchStatuses(spec)
+	copied, err := spec.DeepCopy()
+	require.NoError(dc.t, err)
+
+	dc.createPartitions(copied)
+	dc.createTenantsAndMembers(copied)
+	dc.createImages(copied)
+	dc.createSizes(copied)
+	dc.createSizeReservations(copied)
+	dc.createFilesystemLayouts(copied)
+	dc.createSizeImageConstraints(copied)
+	nws := dc.createNetworks(copied)
+	dc.createIPs(copied, nws)
+	dc.createMachines(copied, nws)
+	dc.createSwitches(copied)
+	dc.createSwitchStatuses(copied)
 
 	// this is done after creating all currentEntities because some currentEntities affect other currentEntities upon creation and we want to start of with a consistent state between database and datacenter
 	currentEntities, err := getCurrentEntities(dc.t.Context(), dc.testStore)
 	require.NoError(dc.t, err)
-	e := &Entities{}
-
-	e.Tenants = currentEntities.Tenants
-	e.Projects = currentEntities.Projects
-	e.Partitions = currentEntities.Partitions
-	e.Sizes = currentEntities.Sizes
-	e.FilesystemLayouts = currentEntities.FilesystemLayouts
-	e.Networks = currentEntities.Networks
-	e.Ips = currentEntities.Ips
-	e.Images = currentEntities.Images
-	e.Switches = currentEntities.Switches
-	e.SwitchStatuses = currentEntities.SwitchStatuses
-	e.Machines = currentEntities.Machines
-	e.AsnPool = currentEntities.AsnPool
-	e.VrfPool = currentEntities.VrfPool
-	dc.entities = e
+	dc.entities = currentEntities
 }
 
 func (dc *Datacenter) Snapshot() *Entities {
@@ -536,60 +525,50 @@ func (e *Entities) deepCopy() (*Entities, error) {
 		err    error
 	)
 
-	if copied.Tenants, err = deepCopy(e.Tenants); err != nil {
+	if copied.Tenants, err = deepcopy.DeepCopyMsgMaps(e.Tenants); err != nil {
 		return nil, err
 	}
-	if copied.Projects, err = deepCopy(e.Projects); err != nil {
+	if copied.Projects, err = deepcopy.DeepCopy(e.Projects); err != nil {
 		return nil, err
 	}
-	if copied.Partitions, err = deepCopy(e.Partitions); err != nil {
+	if copied.Partitions, err = deepcopy.DeepCopyMsgMaps(e.Partitions); err != nil {
 		return nil, err
 	}
-	if copied.Sizes, err = deepCopy(e.Sizes); err != nil {
+	if copied.Sizes, err = deepcopy.DeepCopyMsgMaps(e.Sizes); err != nil {
 		return nil, err
 	}
-	if copied.FilesystemLayouts, err = deepCopy(e.FilesystemLayouts); err != nil {
+	if copied.FilesystemLayouts, err = deepcopy.DeepCopyMsgMaps(e.FilesystemLayouts); err != nil {
 		return nil, err
 	}
-	if copied.Networks, err = deepCopy(e.Networks); err != nil {
+	if copied.Networks, err = deepcopy.DeepCopyMsgMaps(e.Networks); err != nil {
 		return nil, err
 	}
-	if copied.Ips, err = deepCopy(e.Ips); err != nil {
+	if copied.Ips, err = deepcopy.DeepCopyMsgMaps(e.Ips); err != nil {
 		return nil, err
 	}
-	if copied.Images, err = deepCopy(e.Images); err != nil {
+	if copied.Images, err = deepcopy.DeepCopyMsgMaps(e.Images); err != nil {
 		return nil, err
 	}
-	if copied.Switches, err = deepCopy(e.Switches); err != nil {
+	if copied.Switches, err = deepcopy.DeepCopyMsgMaps(e.Switches); err != nil {
 		return nil, err
 	}
-	if copied.SwitchStatuses, err = deepCopy(e.SwitchStatuses); err != nil {
+	if copied.Machines, err = deepcopy.DeepCopyMsgMaps(e.Machines); err != nil {
 		return nil, err
 	}
-	if copied.Machines, err = deepCopy(e.Machines); err != nil {
-		return nil, err
+	if e.AsnPool != nil {
+		copied.AsnPool = map[uint]struct{}{}
+		maps.Copy(copied.AsnPool, e.AsnPool)
 	}
-	if copied.AsnPool, err = deepCopy(e.AsnPool); err != nil {
-		return nil, err
+	if e.VrfPool != nil {
+		copied.VrfPool = map[uint]struct{}{}
+		maps.Copy(copied.VrfPool, e.VrfPool)
 	}
-	if copied.VrfPool, err = deepCopy(e.VrfPool); err != nil {
-		return nil, err
+	if e.SwitchStatuses != nil {
+		copied.SwitchStatuses = map[string]*metal.SwitchStatus{}
+		maps.Copy(copied.SwitchStatuses, e.SwitchStatuses)
 	}
 
 	return copied, nil
-}
-
-func deepCopy[T any](in T) (T, error) {
-	var out T
-	bytes, err := json.Marshal(in)
-	if err != nil {
-		return out, err
-	}
-	err = json.Unmarshal(bytes, &out)
-	if err != nil {
-		return out, err
-	}
-	return out, nil
 }
 
 func getCurrentEntities(ctx context.Context, store *testStore) (*Entities, error) {
