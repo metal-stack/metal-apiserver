@@ -7,6 +7,7 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
+	"github.com/metal-stack/metal-apiserver/pkg/test/deepcopy"
 )
 
 const (
@@ -119,3 +120,32 @@ type (
 		ReservedMachines []string // TODO
 	}
 )
+
+func (s *DatacenterSpec) DeepCopy() (*DatacenterSpec, error) {
+	var (
+		err    error
+		copied = &DatacenterSpec{
+			IpFns:                s.IpFns,
+			MachineFns:           s.MachineFns,
+			Partitions:           s.Partitions,
+			Tenants:              s.Tenants,
+			ProjectsPerTenant:    s.ProjectsPerTenant,
+			ReservedMachines:     s.ReservedMachines,
+			Images:               deepcopy.DeepCopyMsgs(s.Images),
+			FilesystemLayouts:    deepcopy.DeepCopyMsgs(s.FilesystemLayouts),
+			Sizes:                deepcopy.DeepCopyMsgs(s.Sizes),
+			SizeReservations:     deepcopy.DeepCopyMsgs(s.SizeReservations),
+			SizeImageConstraints: deepcopy.DeepCopyMsgs(s.SizeImageConstraints),
+			Networks:             deepcopy.DeepCopyMsgs(s.Networks),
+			IPs:                  deepcopy.DeepCopyMsgs(s.IPs),
+			Switches:             deepcopy.DeepCopyMsgs(s.Switches),
+			SwitchStatuses:       deepcopy.DeepCopySwitchStatuses(s.SwitchStatuses),
+		}
+	)
+
+	if copied.Machines, err = deepcopy.DeepCopy(s.Machines); err != nil {
+		return nil, err
+	}
+
+	return copied, nil
+}
