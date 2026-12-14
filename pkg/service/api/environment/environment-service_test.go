@@ -51,6 +51,7 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 				}
 				_, err = testStore.Environment().Update(ctx, env.Uuid, &adminv2.EnvironmentServiceUpdateRequest{
 					Uuid:           env.Uuid,
+					Name:           new("prod"),
 					Description:    new("production environment"),
 					ContactDetails: new("support@metal-stack.io"),
 					UpdateMeta: &apiv2.UpdateMeta{
@@ -63,6 +64,7 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 			},
 			want: &apiv2.EnvironmentServiceInfoResponse{
 				Environment: &apiv2.Environment{
+					Name:             "prod",
 					Description:      "production environment",
 					AfterLoginUrl:    new("https://metal-stack.io"),
 					MetalConsolePort: new(uint32(5222)),

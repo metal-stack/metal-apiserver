@@ -39,6 +39,7 @@ func (e *environmentServiceServer) Info(ctx context.Context, _ *apiv2.Environmen
 
 	return &apiv2.EnvironmentServiceInfoResponse{
 		Environment: &apiv2.Environment{
+			Name:             env.Name,
 			Description:      env.Description,
 			AfterLoginUrl:    &e.afterLoginURL,
 			MetalConsolePort: &e.metalConsolePort,
