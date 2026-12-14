@@ -267,34 +267,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
-	// TODO check with a waiting and crashing metal-hammer if the machine does not stay in waiting for longer
-	// If this is the case we can remove the whole provisioningEvent fetching and evaluating
-	ecs, err := r.s.ds.Event().List(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	var (
-		ecMap     = metal.ProvisioningEventsByID(ecs)
-		available []*metal.Machine
-	)
-
-	for _, m := range candidates {
-		ec, ok := ecMap[m.ID]
-		if !ok {
-			r.s.log.Error("cannot find machine provisioning event container", "machine", m, "error", err)
-			// fall through, so the rest of the machines is getting evaluated
-			continue
-		}
-
-		if ec.Liveliness != metal.MachineLivelinessAlive {
-			continue
-		}
-
-		available = append(available, m)
-	}
-
-	if len(available) == 0 {
+	if len(candidates) == 0 {
 		return nil, errorutil.ResourceExhausted("no machine available")
 	}
 
@@ -325,7 +298,7 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 		placementTags = tags.ToTags(placementLabels)
 	}
 
-	desiredMachine, err := selectSpreadMachine(available, projectMachines, placementTags)
+	desiredMachine, err := selectSpreadMachine(candidates, projectMachines, placementTags)
 	if err != nil {
 		return nil, err
 	}
