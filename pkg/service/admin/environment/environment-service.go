@@ -51,7 +51,11 @@ func (e *environmentServiceServer) Get(ctx context.Context, _ *adminv2.Environme
 }
 
 func (e *environmentServiceServer) Update(ctx context.Context, rq *adminv2.EnvironmentServiceUpdateRequest) (*adminv2.EnvironmentServiceUpdateResponse, error) {
-	resp, err := e.repo.Environment().Update(ctx, rq.Uuid, rq)
+	env, err := e.Get(ctx, &adminv2.EnvironmentServiceGetRequest{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := e.repo.Environment().Update(ctx, env.Environment.Uuid, rq)
 	if err != nil {
 		return nil, err
 	}
