@@ -13,13 +13,11 @@ type Config struct {
 	Log              *slog.Logger
 	Repo             *repository.Store
 	MetalConsolePort uint32
-	AfterLoginURL    string
 }
 type environmentServiceServer struct {
 	log              *slog.Logger
 	repo             *repository.Store
 	metalConsolePort uint32
-	afterLoginURL    string
 }
 
 func New(c Config) apiv2connect.EnvironmentServiceHandler {
@@ -27,7 +25,6 @@ func New(c Config) apiv2connect.EnvironmentServiceHandler {
 		log:              c.Log.WithGroup("environmentService"),
 		repo:             c.Repo,
 		metalConsolePort: c.MetalConsolePort,
-		afterLoginURL:    c.AfterLoginURL,
 	}
 }
 
@@ -41,7 +38,7 @@ func (e *environmentServiceServer) Info(ctx context.Context, _ *apiv2.Environmen
 		Environment: &apiv2.Environment{
 			Name:             env.Name,
 			Description:      env.Description,
-			AfterLoginUrl:    &e.afterLoginURL,
+			AfterLoginUrl:    env.AfterLoginUrl,
 			MetalConsolePort: &e.metalConsolePort,
 		},
 	}, nil

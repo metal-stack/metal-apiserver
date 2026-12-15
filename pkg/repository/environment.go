@@ -74,7 +74,9 @@ func (r *environmentRepository) update(ctx context.Context, e *metal.Environment
 	if rq.ContactDetails != nil {
 		e.ContactDetails = *rq.ContactDetails
 	}
-
+	if rq.AfterLoginUrl != nil {
+		e.AfterLoginURL = *rq.AfterLoginUrl
+	}
 	err := r.s.ds.Environment().Update(ctx, e)
 	if err != nil {
 		return nil, errorutil.Convert(err)
@@ -119,6 +121,7 @@ func (r *environmentRepository) convertToProto(_ context.Context, e *metal.Envir
 		Name:           e.Name,
 		Description:    e.Description,
 		ContactDetails: pointer.PointerOrNil(e.ContactDetails),
+		AfterLoginUrl:  pointer.PointerOrNil(e.AfterLoginURL),
 		Meta: &apiv2.Meta{
 			CreatedAt:  timestamppb.New(e.Created),
 			UpdatedAt:  timestamppb.New(e.Changed),

@@ -24,7 +24,6 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 		Log:              log,
 		Repo:             testStore.Store,
 		MetalConsolePort: 5222,
-		AfterLoginURL:    "https://metal-stack.io",
 	})
 
 	tests := []struct {
@@ -37,7 +36,6 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 			name: "environment is created on first access",
 			want: &apiv2.EnvironmentServiceInfoResponse{
 				Environment: &apiv2.Environment{
-					AfterLoginUrl:    new("https://metal-stack.io"),
 					MetalConsolePort: new(uint32(5222)),
 				},
 			},
@@ -50,10 +48,10 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, err = testStore.Environment().Update(ctx, env.Uuid, &adminv2.EnvironmentServiceUpdateRequest{
-					Uuid:           env.Uuid,
 					Name:           new("prod"),
 					Description:    new("production environment"),
 					ContactDetails: new("support@metal-stack.io"),
+					AfterLoginUrl:  new("https://metal-stack.io"),
 					UpdateMeta: &apiv2.UpdateMeta{
 						LockingStrategy: apiv2.OptimisticLockingStrategy_OPTIMISTIC_LOCKING_STRATEGY_SERVER,
 					},

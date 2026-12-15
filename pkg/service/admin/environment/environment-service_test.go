@@ -31,7 +31,6 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 		Log:              log,
 		Repo:             testStore.Store,
 		MetalConsolePort: consolePort,
-		AfterLoginURL:    afterLoginURL,
 	})
 
 	tests := []struct {
@@ -46,7 +45,6 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 				return &adminv2.EnvironmentServiceGetResponse{
 					Environment: &apiv2.Environment{
 						Uuid:             uuid,
-						AfterLoginUrl:    new(afterLoginURL),
 						MetalConsolePort: new(consolePort),
 					},
 				}
@@ -76,7 +74,6 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 						Uuid:             uuid,
 						Description:      "production environment",
 						ContactDetails:   new("support@metal-stack.io"),
-						AfterLoginUrl:    new(afterLoginURL),
 						MetalConsolePort: new(consolePort),
 					},
 				}
@@ -126,7 +123,6 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 		Log:              log,
 		Repo:             testStore.Store,
 		MetalConsolePort: consolePort,
-		AfterLoginURL:    afterLoginURL,
 	})
 
 	// the environment is created lazily on first access
@@ -211,6 +207,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 					Name:           new("staging"),
 					Description:    new("staging environment"),
 					ContactDetails: new("ops@metal-stack.io"),
+					AfterLoginUrl:  new(afterLoginURL),
 					UpdateMeta: &apiv2.UpdateMeta{
 						LockingStrategy: apiv2.OptimisticLockingStrategy_OPTIMISTIC_LOCKING_STRATEGY_SERVER,
 					},
@@ -222,6 +219,7 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 					Name:           "staging",
 					Description:    "staging environment",
 					ContactDetails: new("ops@metal-stack.io"),
+					AfterLoginUrl:  new(afterLoginURL),
 					Meta:           &apiv2.Meta{Generation: 3},
 				},
 			},

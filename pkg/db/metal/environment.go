@@ -5,4 +5,5 @@ package metal
 type Environment struct {
 	Base
 	ContactDetails string `rethinkdb:"contact_details"`
+	AfterLoginURL  string `rethinkdb:"after_login_url"`
 }

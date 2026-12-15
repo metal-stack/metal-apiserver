@@ -14,13 +14,11 @@ type Config struct {
 	Log              *slog.Logger
 	Repo             *repository.Store
 	MetalConsolePort uint32
-	AfterLoginURL    string
 }
 type environmentServiceServer struct {
 	log              *slog.Logger
 	repo             *repository.Store
 	metalConsolePort uint32
-	afterLoginURL    string
 }
 
 func New(c Config) adminv2connect.EnvironmentServiceHandler {
@@ -28,7 +26,6 @@ func New(c Config) adminv2connect.EnvironmentServiceHandler {
 		log:              c.Log.WithGroup("adminEnvironmentService"),
 		repo:             c.Repo,
 		metalConsolePort: c.MetalConsolePort,
-		afterLoginURL:    c.AfterLoginURL,
 	}
 }
 
@@ -44,7 +41,7 @@ func (e *environmentServiceServer) Get(ctx context.Context, _ *adminv2.Environme
 			Name:             env.Name,
 			Description:      env.Description,
 			ContactDetails:   env.ContactDetails,
-			AfterLoginUrl:    &e.afterLoginURL,
+			AfterLoginUrl:    env.AfterLoginUrl,
 			MetalConsolePort: &e.metalConsolePort,
 		},
 	}, nil

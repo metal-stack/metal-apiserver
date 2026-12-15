@@ -195,7 +195,6 @@ func New(ctx context.Context, log *slog.Logger, c Config) (*http.ServeMux, error
 		HeadscaleClient:          c.HeadscaleClient,
 		MetalStackReleaseVersion: c.MetalStackReleaseVersion,
 		MetalConsolePort:         uint32(c.MetalConsolePort),
-		AfterLoginURL:            c.FrontEndUrl,
 	})
 	if err != nil {
 		return nil, err
@@ -209,7 +208,6 @@ func New(ctx context.Context, log *slog.Logger, c Config) (*http.ServeMux, error
 		InviteStore:        tenantInviteStore,
 		AuditSearchBackend: c.AuditSearchBackend,
 		MetalConsolePort:   uint32(c.MetalConsolePort),
-		AfterLoginURL:      c.FrontEndUrl,
 	})
 
 	infra.InfraServices(infra.Config{

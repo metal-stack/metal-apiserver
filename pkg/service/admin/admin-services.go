@@ -40,7 +40,6 @@ type Config struct {
 	AuditSearchBackend       auditing.Auditing
 	MetalStackReleaseVersion string
 	MetalConsolePort         uint32
-	AfterLoginURL            string
 }
 
 func AdminServices(cfg Config) {
@@ -61,7 +60,7 @@ func AdminServices(cfg Config) {
 		adminSizeService                = sizeadmin.New(sizeadmin.Config{Log: cfg.Log, Repo: cfg.Repository})
 		adminSwitchService              = switchadmin.New(switchadmin.Config{Log: cfg.Log, Repo: cfg.Repository})
 		adminTaskService                = taskadmin.New(taskadmin.Config{Log: cfg.Log, Repo: cfg.Repository})
-		adminEnvironmentService         = environmentadmin.New(environmentadmin.Config{Log: cfg.Log, Repo: cfg.Repository, MetalConsolePort: cfg.MetalConsolePort, AfterLoginURL: cfg.AfterLoginURL})
+		adminEnvironmentService         = environmentadmin.New(environmentadmin.Config{Log: cfg.Log, Repo: cfg.Repository, MetalConsolePort: cfg.MetalConsolePort})
 		adminTenantService              = tenantadmin.New(tenantadmin.Config{
 			Log:         cfg.Log,
 			Repo:        cfg.Repository,

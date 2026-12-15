@@ -61,7 +61,6 @@ type Config struct {
 	HeadscaleClient          *headscale.Client
 	MetalStackReleaseVersion string
 	MetalConsolePort         uint32
-	AfterLoginURL            string
 
 	ServerHttpURL  string
 	ProviderTenant string
@@ -101,7 +100,7 @@ func ApiServices(ctx context.Context, cfg Config) error {
 			Repo: cfg.Repository,
 		})
 		versionService     = version.New(version.Config{Log: cfg.Log, MetalStackReleaseVersion: cfg.MetalStackReleaseVersion})
-		environmentService = environment.New(environment.Config{Log: cfg.Log, Repo: cfg.Repository, MetalConsolePort: cfg.MetalConsolePort, AfterLoginURL: cfg.AfterLoginURL})
+		environmentService = environment.New(environment.Config{Log: cfg.Log, Repo: cfg.Repository, MetalConsolePort: cfg.MetalConsolePort})
 	)
 
 	healthService, err := health.New(health.Config{

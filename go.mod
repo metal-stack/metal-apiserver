@@ -25,7 +25,7 @@ require (
 	github.com/lestrrat-go/jwx/v4 v4.7.2
 	github.com/looplab/fsm v1.0.4
 	github.com/markbates/goth v1.82.0
-	github.com/metal-stack/api v0.14.1-0.20261215112352-31b81392d884
+	github.com/metal-stack/api v0.14.1-0.20261215114304-64b8ac7c31db
 	github.com/metal-stack/go-ipam v1.17.0
 	github.com/metal-stack/metal-lib v0.26.4
 	github.com/metal-stack/tenant-api v0.3.0
