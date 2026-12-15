@@ -9,6 +9,7 @@ import (
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -54,9 +55,8 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 			name: "description and contact details are returned",
 			prepare: func(t *testing.T) {
 				env, err := testStore.Environment().Get(ctx, "")
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
+
 				_, err = testStore.Environment().Update(ctx, env.Uuid, &adminv2.EnvironmentServiceUpdateRequest{
 					Description:    new("production environment"),
 					ContactDetails: new("support@metal-stack.io"),
@@ -64,9 +64,7 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 						LockingStrategy: apiv2.OptimisticLockingStrategy_OPTIMISTIC_LOCKING_STRATEGY_SERVER,
 					},
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 			},
 			want: func(uuid string) *adminv2.EnvironmentServiceGetResponse {
 				return &adminv2.EnvironmentServiceGetResponse{
@@ -96,12 +94,8 @@ func Test_environmentServiceServer_Get(t *testing.T) {
 			// the uuid is generated when the environment is created lazily on first access,
 			// it must match the one stored in the repository
 			env, err := testStore.Environment().Get(ctx, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if env.Uuid == "" {
-				t.Fatal("expected environment uuid to be set")
-			}
+			require.NoError(t, err)
+			require.NotEmpty(t, env.Uuid, "expected environment uuid to be set")
 
 			if diff := cmp.Diff(tt.want(env.Uuid), got, protocmp.Transform()); diff != "" {
 				t.Errorf("environmentServiceServer.Get() diff = %s", diff)
@@ -127,9 +121,8 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 
 	// the environment is created lazily on first access
 	env, err := testStore.Environment().Get(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+
 	id := env.Uuid
 
 	tests := []struct {
@@ -163,9 +156,8 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 			name: "update description with client side optimistic locking",
 			request: func() *adminv2.EnvironmentServiceUpdateRequest {
 				current, err := testStore.Environment().Get(ctx, id)
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
+
 				return &adminv2.EnvironmentServiceUpdateRequest{
 					Description: new("production environment"),
 					UpdateMeta: &apiv2.UpdateMeta{
@@ -251,9 +243,8 @@ func Test_environmentServiceServer_Update(t *testing.T) {
 
 	// the update must be reflected by a subsequent get
 	got, err := e.Get(ctx, &adminv2.EnvironmentServiceGetRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+
 	want := &adminv2.EnvironmentServiceGetResponse{
 		Environment: &apiv2.Environment{
 			Uuid:             id,

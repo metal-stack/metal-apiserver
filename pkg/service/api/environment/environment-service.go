@@ -34,12 +34,11 @@ func (e *environmentServiceServer) Info(ctx context.Context, _ *apiv2.Environmen
 		return nil, err
 	}
 
+	// normal users do not need to see everything
+	env.ContactDetails = nil
+	env.Uuid = ""
+
 	return &apiv2.EnvironmentServiceInfoResponse{
-		Environment: &apiv2.Environment{
-			Name:             env.Name,
-			Description:      env.Description,
-			AfterLoginUrl:    env.AfterLoginUrl,
-			MetalConsolePort: &e.metalConsolePort,
-		},
+		Environment: env,
 	}, nil
 }

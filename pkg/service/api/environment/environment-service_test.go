@@ -8,6 +8,8 @@ import (
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/testing/protocmp"
 )
 
@@ -44,9 +46,8 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 			name: "description is returned, uuid and contact details are not exposed",
 			prepare: func(t *testing.T) {
 				env, err := testStore.Environment().Get(ctx, "")
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
+
 				_, err = testStore.Environment().Update(ctx, env.Uuid, &adminv2.EnvironmentServiceUpdateRequest{
 					Name:           new("prod"),
 					Description:    new("production environment"),
@@ -56,9 +57,7 @@ func Test_environmentServiceServer_Info(t *testing.T) {
 						LockingStrategy: apiv2.OptimisticLockingStrategy_OPTIMISTIC_LOCKING_STRATEGY_SERVER,
 					},
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				require.NoError(t, err)
 			},
 			want: &apiv2.EnvironmentServiceInfoResponse{
 				Environment: &apiv2.Environment{
@@ -102,16 +101,10 @@ func Test_environmentServiceServer_Info_IsSingleton(t *testing.T) {
 
 	for range 3 {
 		_, err := e.Info(ctx, &apiv2.EnvironmentServiceInfoRequest{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 	}
 
 	envs, err := testStore.Environment().List(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(envs) != 1 {
-		t.Errorf("expected exactly one environment after repeated info calls, got %d", len(envs))
-	}
+	require.NoError(t, err)
+	assert.Len(t, envs, 1, "expected exactly one environment after repeated info calls, got %d", len(envs))
 }

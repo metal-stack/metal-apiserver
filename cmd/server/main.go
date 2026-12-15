@@ -20,7 +20,6 @@ const (
 var (
 	metalStackReleaseVersionFlag = &cli.StringFlag{
 		Name:    "metal-stack-release-version",
-		Value:   "develop",
 		Usage:   "metal-stack release version",
 		Sources: cli.EnvVars("METAL_STACK_RELEASE_VERSION"),
 	}
@@ -57,7 +56,7 @@ var (
 	metalConsolePortFlag = &cli.UintFlag{
 		Name:    "metal-console-port",
 		Value:   5222,
-		Usage:   "port where metal-console listen to for incoming ssh connections",
+		Usage:   "port where metal-console listens to for incoming ssh connections",
 		Sources: cli.EnvVars("METAL_CONSOLE_PORT"),
 	}
 	sessionSecretFlag = &cli.StringFlag{
