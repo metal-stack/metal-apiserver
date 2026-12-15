@@ -55,6 +55,7 @@ type (
 		Switch() Storage[*metal.Switch]
 		SwitchStatus() Storage[*metal.SwitchStatus]
 		Event() Storage[*metal.ProvisioningEventContainer]
+		Environment() Storage[*metal.Environment]
 
 		// sizeimageConstraint Storage[*metal.SizeImageConstraint]
 
