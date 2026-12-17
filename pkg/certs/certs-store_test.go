@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -22,34 +21,27 @@ func Test_redisStore(t *testing.T) {
 		})
 	)
 
-	set, rawSet, err := store.PublicKeys(ctx)
+	keys, err := store.PublicKeys(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, rawSet)
-	require.Equal(t, 0, set.Len())
+	require.Empty(t, keys)
 
 	privateKey, err := store.LatestPrivate(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, privateKey)
 
-	set, rawSet, err = store.PublicKeys(ctx)
+	keys, err = store.PublicKeys(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, rawSet)
-	require.Equal(t, 1, set.Len())
+	require.Len(t, keys, 1)
 
-	firstKey, err := jwk.Import[jwk.Key](privateKey)
-	require.NoError(t, err)
+	firstKey := &privateKey.PublicKey
 
 	rotatedPrivateKey, err := store.LatestPrivate(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, rotatedPrivateKey)
 	require.False(t, privateKey.Equal(rotatedPrivateKey))
 
-	set, rawSet, err = store.PublicKeys(ctx)
+	keys, err = store.PublicKeys(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, rawSet)
-	require.Equal(t, 2, set.Len())
-
-	secondKey, err := jwk.Import[jwk.Key](rotatedPrivateKey)
-	require.NoError(t, err)
-	require.False(t, jwk.Equal(firstKey, secondKey))
+	require.Len(t, keys, 2)
+	require.False(t, firstKey.Equal(&rotatedPrivateKey.PublicKey))
 }

@@ -7,7 +7,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
 	"github.com/metal-stack/metal-apiserver/pkg/repository"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
@@ -193,11 +192,7 @@ func checkToken(ctx context.Context, auth *auth, bearer string) error {
 }
 
 func expectCertStore(t *testing.T, ctx context.Context, c certs.CertStore, publicKeyAmount int) {
-	_, rawSet, err := c.PublicKeys(ctx)
+	keys, err := c.PublicKeys(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, rawSet)
-
-	set, err := jwk.ParseString(rawSet)
-	require.NoError(t, err)
-	require.Equal(t, publicKeyAmount, set.Len())
+	require.Len(t, keys, publicKeyAmount)
 }

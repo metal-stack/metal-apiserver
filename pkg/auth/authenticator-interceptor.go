@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/metal-stack/api/go/errorutil"
 	v2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -40,8 +40,7 @@ type (
 	}
 
 	cacheReturn struct {
-		raw string
-		set jwk.Set
+		keys []crypto.PublicKey
 	}
 )
 
@@ -59,13 +58,12 @@ func NewAuthenticatorInterceptor(c Config) (*auth, error) {
 	return &auth{
 		log: log,
 		certCache: cache.New(certCacheTime, func(ctx context.Context, id any) (*cacheReturn, error) {
-			set, raw, err := c.CertStore.PublicKeys(ctx)
+			keys, err := c.CertStore.PublicKeys(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("unable to retrieve signing certs: %w", err)
 			}
 			return &cacheReturn{
-				set: set,
-				raw: raw,
+				keys: keys,
 			}, nil
 		}),
 		tokenStore:    c.TokenStore,
@@ -94,7 +92,7 @@ func (o *auth) extractAndValidateJWTToken(ctx context.Context, jwtTokenfunc func
 		return nil, err
 	}
 
-	if jwks.set.Len() == 0 {
+	if len(jwks.keys) == 0 {
 		// in the initial startup phase it can happen that authorize gets called even if there are no public signing keys yet
 		// in this case due to caching there is no possibility to authenticate for 60 minutes until the cache has expired
 		// so we refresh the cache if nothing was found.
@@ -115,7 +113,7 @@ func (o *auth) extractAndValidateJWTToken(ctx context.Context, jwtTokenfunc func
 		return nil, nil
 	}
 
-	claim, err := token.Validate(ctx, o.log, jwtToken, jwks.set, o.allowedIssuer)
+	claim, err := token.Validate(ctx, o.log, jwtToken, jwks.keys, o.allowedIssuer)
 	if err != nil {
 		return nil, errorutil.NewUnauthenticated(err)
 	}

@@ -3,6 +3,7 @@ package certs
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -17,7 +18,6 @@ import (
 
 	"uuid"
 
-	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -43,7 +43,7 @@ type Config struct {
 
 type CertStore interface {
 	LatestPrivate(ctx context.Context) (*ecdsa.PrivateKey, error)
-	PublicKeys(ctx context.Context) (jwk.Set, string, error)
+	PublicKeys(ctx context.Context) ([]crypto.PublicKey, error)
 }
 
 type redisStore struct {
@@ -156,48 +156,40 @@ func (r *redisStore) setNewCert(ctx context.Context) (*ecdsa.PrivateKey, error) 
 	return privKey, nil
 }
 
-func (r *redisStore) PublicKeys(ctx context.Context) (jwk.Set, string, error) {
+func (r *redisStore) PublicKeys(ctx context.Context) ([]crypto.PublicKey, error) {
 	var (
-		set  = jwk.NewSet()
+		keys = []crypto.PublicKey{}
 		iter = r.client.Scan(ctx, 0, matchPublic(), 0).Iterator()
 	)
 
 	for key := range iter.Vals(ctx) {
 		pemEncoded, err := r.client.Get(ctx, key).Result()
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 
 		decoded, _ := pem.Decode([]byte(pemEncoded))
 		if decoded == nil {
-			return nil, "", fmt.Errorf("is no valid pem block")
+			return nil, fmt.Errorf("is no valid pem block")
 		}
 
 		c, err := x509.ParseCertificate(decoded.Bytes)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 
-		key, err := jwk.Import[jwk.Key](c.PublicKey)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to add public key: %w", err)
+		publicKey, ok := c.PublicKey.(*ecdsa.PublicKey)
+		if !ok {
+			return nil, fmt.Errorf("public key is not an ecdsa public key")
 		}
 
-		err = set.AddKey(key)
-		if err != nil {
-			return nil, "", err
-		}
+		keys = append(keys, publicKey)
 	}
 	if err := iter.Err(); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
-	res, err := json.MarshalIndent(set, "", "  ")
-	if err != nil {
-		return nil, "", fmt.Errorf("unable to marshal json: %w", err)
-	}
-
-	return set, string(res), nil
+	return keys, nil
 }
 
 func createRootCertificate(org string, from, to time.Time) (*x509.Certificate, *ecdsa.PrivateKey, []byte, error) {
