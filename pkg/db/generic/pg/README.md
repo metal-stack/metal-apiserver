@@ -293,7 +293,7 @@ both backends.
 
 Suggested order, leaves first:
 
-1. Size, Image, Partition, FilesystemLayout, SizeImageConstraint, SizeReservation
+1. Size, Image, Partition, FilesystemLayout, SizeImageConstraint, SizeReservation, Environment
 2. Network, IP
 3. Machine, Event, Switch, SwitchStatus
 

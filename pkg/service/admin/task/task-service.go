@@ -5,8 +5,10 @@ import (
 	"log/slog"
 
 	"github.com/hibiken/asynq"
+	"github.com/metal-stack/api/go/errorutil"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	"github.com/metal-stack/api/go/metalstack/admin/v2/adminv2connect"
+	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/repository"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -50,7 +52,19 @@ func (t *taskServiceServer) Delete(_ context.Context, req *adminv2.TaskServiceDe
 }
 
 func (t *taskServiceServer) List(_ context.Context, req *adminv2.TaskServiceListRequest) (*adminv2.TaskServiceListResponse, error) {
-	tasks, err := t.repo.Task().List(req.Queue)
+	opts := &task.ListOpts{
+		Queue: req.Queue,
+		Count: req.Count,
+	}
+	if req.Since != nil {
+		if err := req.Since.CheckValid(); err != nil {
+			return nil, errorutil.InvalidArgument("invalid since: %w", err)
+		}
+		since := req.Since.AsDuration()
+		opts.Since = &since
+	}
+
+	tasks, err := t.repo.Task().List(opts)
 	if err != nil {
 		return nil, err
 	}

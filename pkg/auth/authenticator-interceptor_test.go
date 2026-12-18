@@ -98,7 +98,7 @@ func Test_authorize_with_permissions(t *testing.T) {
 					Methods: []string{"/metalstack.api.v2.IPService/Get"},
 				},
 			},
-			wantErr: errorutil.Unauthenticated("token has invalid claims: token is expired"),
+			wantErr: errorutil.Unauthenticated("token has invalid claims: token is expired by 1h0m0s"),
 		},
 		{
 			name:    "token service malformed token",

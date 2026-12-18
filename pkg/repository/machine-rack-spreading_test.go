@@ -569,9 +569,8 @@ func Test_spreadAcrossRacks(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		r := &machineRepository{}
 		t.Run(tt.name, func(t *testing.T) {
-			machines := r.spreadAcrossRacks(tt.args.allMachines, tt.args.projectMachines, tt.args.tags)
+			machines := spreadAcrossRacks(tt.args.allMachines, tt.args.projectMachines, tt.args.tags)
 			sort.SliceStable(machines, func(i, j int) bool {
 				return machines[i].RackID < machines[j].RackID
 			})
@@ -694,9 +693,8 @@ func BenchmarkElectMachine(b *testing.B) {
 	}
 	for _, t := range tests {
 		b.Run(t.name, func(b *testing.B) {
-			r := &machineRepository{}
 			for range b.N {
-				r.spreadAcrossRacks(t.args.allMachines, t.args.projectMachines, t.args.tags)
+				spreadAcrossRacks(t.args.allMachines, t.args.projectMachines, t.args.tags)
 			}
 		})
 	}

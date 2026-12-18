@@ -204,7 +204,6 @@ func (s *Switch) SetVrfOfMachine(m *Machine, vrf string) {
 //	map[string]Nic {
 //		"swp1s1": Nic{
 //			Name: "Ethernet1",
-//			MacAddress: ""
 //		}
 //	}
 func (s *Switch) TranslateNicMap(targetOS SwitchOSVendor) (NicMap, error) {

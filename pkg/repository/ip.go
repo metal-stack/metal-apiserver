@@ -183,10 +183,10 @@ func (r *ipRepository) delete(ctx context.Context, e *metal.IP) (*deleteInfo, er
 
 	r.s.log.Info("ip delete enqueued", "info", info)
 
-	if _, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+	if _, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{
 		Timeout: new(3 * time.Second),
 	}, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+		return nil, err
 	}
 
 	return &deleteInfo{
@@ -300,6 +300,10 @@ func (r *ipRepository) convertToProto(ctx context.Context, metalIP *metal.IP) (*
 			Generation: metalIP.Generation,
 		},
 	}, nil
+}
+
+func (r *ipRepository) convertToProtoList(ctx context.Context, es []*metal.IP) ([]*apiv2.IP, error) {
+	return convertEach(ctx, es, r.convertToProto)
 }
 
 //---------------------------------------------------------------

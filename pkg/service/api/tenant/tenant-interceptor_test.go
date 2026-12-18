@@ -9,8 +9,11 @@ import (
 
 	"connectrpc.com/connect"
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
+	"github.com/metal-stack/api/go/metalstack/admin/v2/adminv2connect"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/api/go/metalstack/api/v2/apiv2connect"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
+	"github.com/metal-stack/api/go/metalstack/infra/v2/infrav2connect"
 
 	"github.com/metal-stack/api/go/client"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
@@ -45,11 +48,11 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 		{
 			name: "anonymous request against public endpoint",
 			reqFn: func(ctx context.Context, c client.Client) error {
-				_, err := c.Apiv2().Health().Get(ctx, &apiv2.HealthServiceGetRequest{})
+				_, err := c.Apiv2().Method().List(ctx, &apiv2.MethodServiceListRequest{})
 				return err
 			},
-			method:  "/metalstack.api.v2.HealthService/Get",
-			handler: handler[apiv2.HealthServiceGetRequest, apiv2.HealthServiceGetResponse](),
+			method:  apiv2connect.MethodServiceListProcedure,
+			handler: handler[apiv2.MethodServiceListRequest, apiv2.MethodServiceListResponse](),
 			wantUser: &auditing.User{
 				EMail:   "",
 				Name:    "",
@@ -60,7 +63,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 		{
 			name: "request against public endpoint",
 			reqFn: func(ctx context.Context, c client.Client) error {
-				_, err := c.Apiv2().Health().Get(ctx, &apiv2.HealthServiceGetRequest{})
+				_, err := c.Apiv2().Method().List(ctx, &apiv2.MethodServiceListRequest{})
 				return err
 			},
 			token: &apiv2.Token{
@@ -68,8 +71,8 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 				TokenType: apiv2.TokenType_TOKEN_TYPE_API,
 				AdminRole: nil,
 			},
-			method:  "/metalstack.api.v2.HealthService/Get",
-			handler: handler[apiv2.HealthServiceGetRequest, apiv2.HealthServiceGetResponse](),
+			method:  apiv2connect.MethodServiceListProcedure,
+			handler: handler[apiv2.MethodServiceListRequest, apiv2.MethodServiceListResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
 					Name:  "john@github",
@@ -90,7 +93,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 				_, err := c.Apiv2().IP().Create(ctx, &apiv2.IPServiceCreateRequest{})
 				return err
 			},
-			method:  "/metalstack.api.v2.IPService/Create",
+			method:  apiv2connect.IPServiceCreateProcedure,
 			handler: handler[apiv2.IPServiceCreateRequest, apiv2.IPServiceCreateResponse](),
 			wantErr: "unauthenticated: token must be present when requesting non-public scope method",
 		},
@@ -104,7 +107,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 				Uuid: "a-uuid",
 				User: "user@github",
 			},
-			method:  "/metalstack.api.v2.ProjectService/List",
+			method:  apiv2connect.ProjectServiceListProcedure,
 			handler: handler[apiv2.ProjectServiceListRequest, apiv2.ProjectServiceListResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
@@ -130,7 +133,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 			token: &apiv2.Token{
 				User: "user@github",
 			},
-			method:  "/metalstack.api.v2.IPService/Get",
+			method:  apiv2connect.IPServiceGetProcedure,
 			handler: handler[apiv2.IPServiceGetRequest, apiv2.IPServiceGetResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
@@ -163,7 +166,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 			token: &apiv2.Token{
 				User: "user@github",
 			},
-			method:  "/metalstack.api.v2.TenantService/Get",
+			method:  apiv2connect.TenantServiceGetProcedure,
 			handler: handler[apiv2.TenantServiceGetRequest, apiv2.TenantServiceGetResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
@@ -187,7 +190,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 			token: &apiv2.Token{
 				User: "user@github",
 			},
-			method:  "/metalstack.admin.v2.TenantService/List",
+			method:  adminv2connect.TenantServiceListProcedure,
 			handler: handler[adminv2.TenantServiceListRequest, adminv2.TenantServiceListResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
@@ -214,7 +217,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 			token: &apiv2.Token{
 				User: "7c042d8c-2ee1-4c71-b4e9-82953fb9bd94@metal-stack.dev",
 			},
-			method:  "/metalstack.infra.v2.BootService/Register",
+			method:  infrav2connect.BootServiceRegisterProcedure,
 			handler: handler[infrav2.BootServiceRegisterRequest, infrav2.BootServiceRegisterResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
@@ -238,7 +241,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 			token: &apiv2.Token{
 				User: "pixiecore@metal-stack.dev",
 			},
-			method:  "/metalstack.infra.v2.BootService/Boot",
+			method:  infrav2connect.BootServiceBootProcedure,
 			handler: handler[infrav2.BootServiceBootRequest, infrav2.BootServiceBootResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{
@@ -265,7 +268,7 @@ func Test_tenantInterceptor_AuditingCtx(t *testing.T) {
 			token: &apiv2.Token{
 				User: "pixiecore@metal-stack.dev",
 			},
-			method:  "/metalstack.infra.v2.BootService/Dhcp",
+			method:  infrav2connect.BootServiceDhcpProcedure,
 			handler: handler[infrav2.BootServiceDhcpRequest, infrav2.BootServiceDhcpResponse](),
 			existingTenants: []*apiv2.TenantServiceCreateRequest{
 				{

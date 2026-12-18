@@ -2,8 +2,8 @@ package test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +16,7 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
+	"github.com/metal-stack/metal-apiserver/pkg/test/deepcopy"
 	"github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
@@ -43,6 +44,8 @@ type (
 		Switches          map[string]*apiv2.Switch
 		SwitchStatuses    map[string]*metal.SwitchStatus
 		Machines          map[string]*apiv2.Machine
+		AsnPool           map[uint]struct{}
+		VrfPool           map[uint]struct{}
 	}
 
 	Asserters struct {
@@ -57,6 +60,8 @@ type (
 		Switches          func(switches map[string]*apiv2.Switch)
 		SwitchStatuses    func(switchStatuses map[string]*metal.SwitchStatus)
 		Machines          func(machines map[string]*apiv2.Machine)
+		AsnPool           func(acquired map[uint]struct{})
+		VrfPool           func(acquired map[uint]struct{})
 	}
 )
 
@@ -83,6 +88,8 @@ func NewDatacenter(t testing.TB, testOpts ...testOpt) *Datacenter {
 			Switches:          make(map[string]*apiv2.Switch),
 			SwitchStatuses:    make(map[string]*metal.SwitchStatus),
 			Machines:          make(map[string]*apiv2.Machine),
+			AsnPool:           make(map[uint]struct{}),
+			VrfPool:           make(map[uint]struct{}),
 		},
 	}
 
@@ -95,36 +102,26 @@ func (dc *Datacenter) GetTestStore() *testStore {
 }
 
 func (dc *Datacenter) Create(spec *scenarios.DatacenterSpec) {
-	dc.createPartitions(spec)
-	dc.createTenantsAndMembers(spec)
-	dc.createImages(spec)
-	dc.createSizes(spec)
-	dc.createSizeReservations(spec)
-	dc.createFilesystemLayouts(spec)
-	dc.createSizeImageConstraints(spec)
-	nws := dc.createNetworks(spec)
-	dc.createIPs(spec, nws)
-	dc.createMachines(spec, nws)
-	dc.createSwitches(spec)
-	dc.createSwitchStatuses(spec)
+	copied, err := spec.DeepCopy()
+	require.NoError(dc.t, err)
+
+	dc.createPartitions(copied)
+	dc.createTenantsAndMembers(copied)
+	dc.createImages(copied)
+	dc.createSizes(copied)
+	dc.createSizeReservations(copied)
+	dc.createFilesystemLayouts(copied)
+	dc.createSizeImageConstraints(copied)
+	nws := dc.createNetworks(copied)
+	dc.createIPs(copied, nws)
+	dc.createMachines(copied, nws)
+	dc.createSwitches(copied)
+	dc.createSwitchStatuses(copied)
 
 	// this is done after creating all currentEntities because some currentEntities affect other currentEntities upon creation and we want to start of with a consistent state between database and datacenter
 	currentEntities, err := getCurrentEntities(dc.t.Context(), dc.testStore)
 	require.NoError(dc.t, err)
-	e := &Entities{}
-
-	e.Tenants = currentEntities.Tenants
-	e.Projects = currentEntities.Projects
-	e.Partitions = currentEntities.Partitions
-	e.Sizes = currentEntities.Sizes
-	e.FilesystemLayouts = currentEntities.FilesystemLayouts
-	e.Networks = currentEntities.Networks
-	e.Ips = currentEntities.Ips
-	e.Images = currentEntities.Images
-	e.Switches = currentEntities.Switches
-	e.SwitchStatuses = currentEntities.SwitchStatuses
-	e.Machines = currentEntities.Machines
-	dc.entities = e
+	dc.entities = currentEntities
 }
 
 func (dc *Datacenter) Snapshot() *Entities {
@@ -180,6 +177,14 @@ func (dc *Datacenter) GetSwitchStatuses() map[string]*metal.SwitchStatus {
 
 func (dc *Datacenter) GetMachines() map[string]*apiv2.Machine {
 	return dc.entities.Machines
+}
+
+func (dc *Datacenter) GetAsnPool() map[uint]struct{} {
+	return dc.entities.AsnPool
+}
+
+func (dc *Datacenter) GetVrfPool() map[uint]struct{} {
+	return dc.entities.VrfPool
 }
 
 func (dc *Datacenter) GetFilesystemLayouts() map[string]*apiv2.FilesystemLayout {
@@ -245,6 +250,12 @@ func (dc *Datacenter) AssertSnapshot(snapshot *Entities, mods *Asserters, opts .
 		}
 		if mods.Machines != nil {
 			mods.Machines(copied.Machines)
+		}
+		if mods.AsnPool != nil {
+			mods.AsnPool(copied.AsnPool)
+		}
+		if mods.VrfPool != nil {
+			mods.VrfPool(copied.VrfPool)
 		}
 	}
 
@@ -319,6 +330,12 @@ func (dc *Datacenter) Assert(mods *Asserters, opts ...cmp.Option) error {
 		}
 		if mods.Machines != nil {
 			mods.Machines(snapshot.Machines)
+		}
+		if mods.AsnPool != nil {
+			mods.AsnPool(snapshot.AsnPool)
+		}
+		if mods.VrfPool != nil {
+			mods.VrfPool(snapshot.VrfPool)
 		}
 	}
 
@@ -508,54 +525,50 @@ func (e *Entities) deepCopy() (*Entities, error) {
 		err    error
 	)
 
-	if copied.Tenants, err = deepCopy(e.Tenants); err != nil {
+	if copied.Tenants, err = deepcopy.DeepCopyMsgMaps(e.Tenants); err != nil {
 		return nil, err
 	}
-	if copied.Projects, err = deepCopy(e.Projects); err != nil {
+	if copied.Projects, err = deepcopy.DeepCopy(e.Projects); err != nil {
 		return nil, err
 	}
-	if copied.Partitions, err = deepCopy(e.Partitions); err != nil {
+	if copied.Partitions, err = deepcopy.DeepCopyMsgMaps(e.Partitions); err != nil {
 		return nil, err
 	}
-	if copied.Sizes, err = deepCopy(e.Sizes); err != nil {
+	if copied.Sizes, err = deepcopy.DeepCopyMsgMaps(e.Sizes); err != nil {
 		return nil, err
 	}
-	if copied.FilesystemLayouts, err = deepCopy(e.FilesystemLayouts); err != nil {
+	if copied.FilesystemLayouts, err = deepcopy.DeepCopyMsgMaps(e.FilesystemLayouts); err != nil {
 		return nil, err
 	}
-	if copied.Networks, err = deepCopy(e.Networks); err != nil {
+	if copied.Networks, err = deepcopy.DeepCopyMsgMaps(e.Networks); err != nil {
 		return nil, err
 	}
-	if copied.Ips, err = deepCopy(e.Ips); err != nil {
+	if copied.Ips, err = deepcopy.DeepCopyMsgMaps(e.Ips); err != nil {
 		return nil, err
 	}
-	if copied.Images, err = deepCopy(e.Images); err != nil {
+	if copied.Images, err = deepcopy.DeepCopyMsgMaps(e.Images); err != nil {
 		return nil, err
 	}
-	if copied.Switches, err = deepCopy(e.Switches); err != nil {
+	if copied.Switches, err = deepcopy.DeepCopyMsgMaps(e.Switches); err != nil {
 		return nil, err
 	}
-	if copied.SwitchStatuses, err = deepCopy(e.SwitchStatuses); err != nil {
+	if copied.Machines, err = deepcopy.DeepCopyMsgMaps(e.Machines); err != nil {
 		return nil, err
 	}
-	if copied.Machines, err = deepCopy(e.Machines); err != nil {
-		return nil, err
+	if e.AsnPool != nil {
+		copied.AsnPool = map[uint]struct{}{}
+		maps.Copy(copied.AsnPool, e.AsnPool)
+	}
+	if e.VrfPool != nil {
+		copied.VrfPool = map[uint]struct{}{}
+		maps.Copy(copied.VrfPool, e.VrfPool)
+	}
+	if e.SwitchStatuses != nil {
+		copied.SwitchStatuses = map[string]*metal.SwitchStatus{}
+		maps.Copy(copied.SwitchStatuses, e.SwitchStatuses)
 	}
 
 	return copied, nil
-}
-
-func deepCopy[T any](in T) (T, error) {
-	var out T
-	bytes, err := json.Marshal(in)
-	if err != nil {
-		return out, err
-	}
-	err = json.Unmarshal(bytes, &out)
-	if err != nil {
-		return out, err
-	}
-	return out, nil
 }
 
 func getCurrentEntities(ctx context.Context, store *testStore) (*Entities, error) {
@@ -651,5 +664,23 @@ func getCurrentEntities(ctx context.Context, store *testStore) (*Entities, error
 	for _, m := range machines {
 		e.Machines[m.Uuid] = m
 	}
+	if e.AsnPool, err = acquiredIntegers(ctx, store.ds.AsnPool().AcquiredIntegers); err != nil {
+		return nil, err
+	}
+	if e.VrfPool, err = acquiredIntegers(ctx, store.ds.VrfPool().AcquiredIntegers); err != nil {
+		return nil, err
+	}
 	return e, nil
+}
+
+func acquiredIntegers(ctx context.Context, list func(ctx context.Context) ([]uint, error)) (map[uint]struct{}, error) {
+	acquired, err := list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[uint]struct{}, len(acquired))
+	for _, i := range acquired {
+		result[i] = struct{}{}
+	}
+	return result, nil
 }

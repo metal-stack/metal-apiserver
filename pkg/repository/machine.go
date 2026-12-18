@@ -25,6 +25,7 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/issues"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
 	"github.com/metal-stack/metal-apiserver/pkg/token"
+	metalcommon "github.com/metal-stack/metal-lib/pkg/metal"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -32,6 +33,8 @@ import (
 
 const (
 	maxMachineEvents = 15
+	// as we have a write timeout of 60 seconds, we choose something lower
+	bmcCommandTimeout = 45 * time.Second
 )
 
 type (
@@ -165,24 +168,212 @@ func (r *machineRepository) matchScope(machine *metal.Machine) bool {
 }
 
 func (r *machineRepository) create(ctx context.Context, req *apiv2.MachineServiceCreateRequest) (*metal.Machine, error) {
-	result, err := r.allocateMachine(ctx, req)
-	if err != nil {
-		if result != nil {
-			// FIXME migrate the whole mechanism of allocating to a task and roll back there on error
-			r.rollback(ctx, result.rollbackEntities)
+	const (
+		defaultHostname = "metal"
+	)
+
+	var (
+		allocationUUID = uuid.NewV7().String()
+		role           = metal.RoleMachine
+		imageID        = req.Image
+		sizeID         = pointer.SafeDeref(req.Size)
+		partitionID    = pointer.SafeDeref(req.Partition)
+		creator        string
+		fsl            *metal.FilesystemLayout
+		fwrules        *metal.FirewallRules
+	)
+
+	// figure out creator
+	tok, ok := token.TokenFromContext(ctx)
+	if ok {
+		creator = tok.User
+	} else {
+		return nil, errorutil.Unauthenticated("unable to get user from context")
+	}
+
+	// allocation of a specific machine is requested, therefore size and partition are not given, fetch them
+	if req.Uuid != nil {
+		m, err := r.s.ds.Machine().Get(ctx, *req.Uuid)
+		if err != nil {
+			return nil, err
 		}
 
-		return nil, err
+		sizeID = m.SizeID
+		partitionID = m.PartitionID
 	}
 
-	machine := result.machine
+	// resolving metal image version: if image is given full-qualified classification, nothing has to be done
+	_, imageVersion, err := metalcommon.GetOsAndSemverFromImage(imageID)
+	if err != nil {
+		return nil, err
+	}
+	if imageVersion.Patch() == 0 {
+		image, err := r.s.Image().AdditionalMethods().GetMostRecentImageFor(ctx, &apiv2.ImageServiceLatestRequest{
+			Os:             req.Image,
+			Classification: apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED.Enum(),
+		})
+		if err != nil {
+			if errorutil.IsNotFound(err) {
+				return nil, errorutil.InvalidArgument("no latest image version found for %q which has status %q", req.Image, apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED.String())
+			}
+			return nil, err
+		}
+		imageID = image.Id
+	}
 
-	err = r.s.queue.PushMachineAllocation(ctx, machine.ID, task.MachineAllocationPayload{UUID: machine.Allocation.UUID})
+	if req.FilesystemLayout == nil {
+		var fsls metal.FilesystemLayouts
+
+		fsls, err := r.s.ds.FilesystemLayout().List(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		fsl, err = fsls.From(sizeID, imageID)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		fsl, err = r.s.ds.FilesystemLayout().Get(ctx, *req.FilesystemLayout)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if req.AllocationType == apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_FIREWALL {
+		role = metal.RoleFirewall
+	}
+
+	if req.FirewallSpec != nil && req.FirewallSpec.FirewallRules != nil {
+		fwr, err := r.convertFirewallRulesToInternal(req.FirewallSpec.FirewallRules)
+		if err != nil {
+			return nil, err
+		}
+
+		fwrules = fwr
+	}
+
+	partition, err := r.s.ds.Partition().Get(ctx, partitionID)
 	if err != nil {
 		return nil, err
 	}
 
-	return machine, nil
+	var (
+		dnsServers = partition.DNSServers
+		ntpServers = partition.NTPServers
+	)
+
+	// DNS and NTP Servers from request have precedence
+	if len(req.DnsServers) != 0 {
+		dnsServers = convertDNSServers(req.DnsServers)
+	}
+	if len(req.NtpServers) != 0 {
+		ntpServers = convertNTPServers(req.NtpServers)
+	}
+
+	var (
+		labels          map[string]string
+		placementLabels map[string]string
+	)
+
+	if req.PlacementLabels != nil {
+		placementLabels = req.PlacementLabels.Labels
+	}
+
+	if req.Labels != nil && req.Labels.Labels != nil {
+		labels = req.Labels.Labels
+	}
+
+	networks, err := r.convertAllocationNetworks(ctx, req.Networks, partitionID, role)
+	if err != nil {
+		return nil, fmt.Errorf("unable to convert allocation networks: %w", err)
+	}
+
+	info, err := r.s.task.NewTask(&task.MachineProvisionPayload{
+		AllocationUUID:  allocationUUID,
+		UUID:            req.Uuid,
+		ImageID:         imageID,
+		Creator:         creator,
+		Name:            req.Name,
+		Description:     pointer.SafeDeref(req.Description),
+		Hostname:        pointer.SafeDerefOrDefault(req.Hostname, defaultHostname),
+		UserData:        pointer.SafeDeref(req.Userdata),
+		SSHPubKeys:      req.SshPublicKeys,
+		MachineRole:     role,
+		FirewallRules:   fwrules,
+		DNSServers:      dnsServers,
+		NTPServers:      ntpServers,
+		Partition:       partitionID,
+		Project:         req.Project,
+		Size:            sizeID,
+		FSL:             fsl.ID,
+		Labels:          labels,
+		PlacementLabels: placementLabels,
+		Networks:        networks,
+	}, asynq.Deadline(time.Now().Add(15*time.Second)), asynq.MaxRetry(5))
+	if err != nil {
+		return nil, err
+	}
+
+	r.s.log.Info("machine create enqueued, polling for completion", "info", info)
+
+	_, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{Timeout: new(15 * time.Second)}, info.Queue, info.ID)
+	if err == nil {
+		r.s.log.Info("machine creation succeeded", "allocation-uuid", allocationUUID)
+		return r.find(ctx, &apiv2.MachineQuery{Allocation: &apiv2.MachineAllocationQuery{Uuid: new(allocationUUID)}})
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+
+		// maybe the user cancelled the request, we can now wait independently for the outcome
+		updatedInfo, err := r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+			Timeout: new(time.Duration(0)),
+		}, info.Queue, info.ID)
+		if err != nil {
+			r.s.log.Error("unable to wait until task completion, resources potentially leaked during allocation", "info", info, "error", err)
+			return
+		}
+
+		if updatedInfo.State != asynq.TaskStateArchived {
+			// everything worked out fine
+			return
+		}
+
+		r.s.log.Warn("failed machine provisioning, trying to decommission leaked resources", "info", updatedInfo)
+
+		decommissionInfo, err := r.s.UnscopedMachine().AdditionalMethods().enqueueDecommissionResources(ctx, allocationUUID)
+		if err != nil {
+			if errorutil.IsNotFound(err) {
+				r.s.log.Info("no machine holds the failed allocation, nothing to roll back", "info", updatedInfo)
+				return
+			}
+
+			r.s.log.Error("unable to enqueue decommission task, resources potentially leaked during allocation", "info", updatedInfo, "error", err)
+			return
+		}
+
+		decommissionInfo, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
+			Timeout: new(time.Duration(0)),
+		}, decommissionInfo.Queue, decommissionInfo.ID)
+		if err != nil {
+			r.s.log.Error("unable to wait until failed machine provisioning decommission task completion, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
+			return
+		}
+
+		if decommissionInfo.State != asynq.TaskStateArchived {
+			r.s.log.Info("failed machine provisioning decommission task completed", "info", decommissionInfo, "error", err)
+		} else {
+			r.s.log.Error("failed machine provisioning decommission task failed, resources potentially leaked during allocation", "info", decommissionInfo, "error", err)
+		}
+	}()
+
+	if errors.Is(err, task.ErrTaskIsStillRunning) {
+		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	}
+
+	return nil, err
 }
 
 func (r *machineRepository) update(ctx context.Context, m *metal.Machine, req *apiv2.MachineServiceUpdateRequest) (*metal.Machine, error) {
@@ -210,6 +401,26 @@ func (r *machineRepository) delete(ctx context.Context, m *metal.Machine) (*dele
 		return nil, errorutil.FailedPrecondition("machines can only be deleted unscoped")
 	}
 
+	activeTasks, err := r.s.Task().ListActiveTasks(nil, task.TypeMachineProvision)
+	if err != nil {
+		return nil, errorutil.NewInternal(err)
+	}
+
+	for _, activeTask := range activeTasks {
+		payload, err := task.DecodePayload[*task.MachineProvisionPayload](activeTask.Payload)
+		if err != nil {
+			return nil, errorutil.Internal("unable to decode active task payload: %w", err)
+		}
+
+		if payload.AllocationUUID != m.Allocation.UUID {
+			continue
+		}
+
+		if err := r.s.Task().CancelTask(ctx, activeTask.Queue, activeTask.ID); err != nil {
+			return nil, errorutil.FailedPrecondition("unable to delete machine because it is still in provisioning state: %w", err)
+		}
+	}
+
 	info, err := r.s.task.NewTask(&task.MachineDeletePayload{
 		UUID: m.ID,
 	})
@@ -219,8 +430,8 @@ func (r *machineRepository) delete(ctx context.Context, m *metal.Machine) (*dele
 
 	r.s.log.Info("machine delete enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err := r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return &deleteInfo{
@@ -229,7 +440,12 @@ func (r *machineRepository) delete(ctx context.Context, m *metal.Machine) (*dele
 }
 
 func (r *machineRepository) find(ctx context.Context, rq *apiv2.MachineQuery) (*metal.Machine, error) {
-	return r.s.ds.Machine().Find(ctx, filters.Machine(rq, r.scopeProjectID())...)
+	ms, err := r.s.ds.Machine().Find(ctx, filters.Machine(rq, r.scopeProjectID())...)
+	if err != nil {
+		return nil, err
+	}
+
+	return ms, nil
 }
 
 func (r *machineRepository) list(ctx context.Context, rq *apiv2.MachineQuery) ([]*metal.Machine, error) {
@@ -243,6 +459,53 @@ func (r *machineRepository) list(ctx context.Context, rq *apiv2.MachineQuery) ([
 	})
 
 	return machines, nil
+}
+
+func (r *machineRepository) convertAllocationNetworks(ctx context.Context, networks []*apiv2.MachineAllocationNetwork, partition string, role metal.Role) ([]*task.MachineProvisionNetwork, error) {
+	var (
+		specNetworks []*task.MachineProvisionNetwork
+	)
+
+	for _, networkSpec := range networks {
+		network, err := r.s.ds.Network().Get(ctx, networkSpec.Network)
+		if err != nil {
+			return nil, err
+		}
+
+		n := &task.MachineProvisionNetwork{
+			ID:  network.ID,
+			IPs: nil,
+		}
+
+		for _, allocationIP := range networkSpec.Ips {
+			_, err := r.s.ds.IP().Get(ctx, metal.CreateNamespacedIPAddress(network.Namespace, allocationIP))
+			if err != nil {
+				return nil, err
+			}
+
+			n.IPs = append(n.IPs, allocationIP)
+		}
+
+		specNetworks = append(specNetworks, n)
+	}
+
+	if role != metal.RoleFirewall {
+		return specNetworks, nil
+	}
+
+	underlay, err := r.s.ds.Network().Find(ctx, filters.NetworkQuery(&apiv2.NetworkQuery{
+		Partition: &partition,
+		Type:      apiv2.NetworkType_NETWORK_TYPE_UNDERLAY.Enum(),
+	})...)
+	if err != nil {
+		return nil, err
+	}
+
+	specNetworks = append(specNetworks, &task.MachineProvisionNetwork{
+		ID: underlay.ID,
+	})
+
+	return specNetworks, nil
 }
 
 // scopeProjectID returns the project the repository is scoped to, or an empty
@@ -273,6 +536,7 @@ func (r *machineRepository) convertFirewallRulesToInternal(firewallRules *apiv2.
 		}
 
 		var ports []int
+
 		for _, p := range ruleSpec.Ports {
 			ports = append(ports, int(p))
 		}
@@ -302,6 +566,7 @@ func (r *machineRepository) convertFirewallRulesToInternal(firewallRules *apiv2.
 		}
 
 		var ports []int
+
 		for _, p := range ruleSpec.Ports {
 			ports = append(ports, int(p))
 		}
@@ -324,7 +589,172 @@ func (r *machineRepository) convertFirewallRulesToInternal(firewallRules *apiv2.
 	return fwrules, nil
 }
 
+type machineLookup struct {
+	partitions map[string]*apiv2.Partition
+	sizes      map[string]*apiv2.Size
+	images     map[string]*apiv2.Image
+	fsls       map[string]*apiv2.FilesystemLayout
+	networks   map[string]*metal.Network
+	events     map[string]*metal.ProvisioningEventContainer
+}
+
+func (r *machineRepository) prefetchMachineLookup(ctx context.Context, ms []*metal.Machine) (*machineLookup, error) {
+	var (
+		partitionIDs, sizeIDs, imageIDs, fslIDs, networkIDs, machineIDs []string
+
+		partitions = map[string]*apiv2.Partition{}
+		sizes      = map[string]*apiv2.Size{}
+		images     = map[string]*apiv2.Image{}
+		fsls       = map[string]*apiv2.FilesystemLayout{}
+		networks   map[string]*metal.Network
+		events     map[string]*metal.ProvisioningEventContainer
+	)
+
+	for _, m := range ms {
+		machineIDs = append(machineIDs, m.ID)
+		partitionIDs = append(partitionIDs, m.PartitionID)
+		sizeIDs = append(sizeIDs, m.SizeID)
+
+		if m.Allocation == nil {
+			continue
+		}
+
+		imageIDs = append(imageIDs, m.Allocation.ImageID)
+
+		if m.Allocation.FilesystemLayout != nil {
+			fslIDs = append(fslIDs, m.Allocation.FilesystemLayout.ID)
+		}
+
+		for _, nw := range m.Allocation.MachineNetworks {
+			networkIDs = append(networkIDs, nw.NetworkID)
+		}
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+
+	g.Go(func() (err error) {
+		ps, err := getManyByIDs(gctx, r.s.ds.Partition(), partitionIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, p := range ps {
+			converted, err := r.s.Partition().AdditionalMethods().convertToProto(ctx, p)
+			if err != nil {
+				return err
+			}
+
+			partitions[id] = converted
+		}
+
+		return nil
+	})
+
+	g.Go(func() (err error) {
+		ss, err := getManyByIDs(gctx, r.s.ds.Size(), sizeIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, size := range ss {
+			converted, err := r.s.Size().AdditionalMethods().convertToProto(ctx, size)
+			if err != nil {
+				return err
+			}
+
+			sizes[id] = converted
+		}
+
+		return err
+	})
+
+	g.Go(func() (err error) {
+		imgs, err := getManyByIDs(gctx, r.s.ds.Image(), imageIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, image := range imgs {
+			converted, err := r.s.Image().AdditionalMethods().convertToProto(ctx, image)
+			if err != nil {
+				return err
+			}
+
+			images[id] = converted
+		}
+
+		return err
+	})
+	g.Go(func() (err error) {
+		layouts, err := getManyByIDs(gctx, r.s.ds.FilesystemLayout(), fslIDs)
+		if err != nil {
+			return err
+		}
+
+		for id, fsl := range layouts {
+			converted, err := r.s.FilesystemLayout().AdditionalMethods().convertToProto(ctx, fsl)
+			if err != nil {
+				return err
+			}
+			fsls[id] = converted
+		}
+
+		return err
+	})
+
+	g.Go(func() (err error) {
+		networks, err = getManyByIDs(gctx, r.s.ds.Network(), networkIDs)
+		return err
+	})
+
+	g.Go(func() (err error) {
+		events, err = getManyByIDs(gctx, r.s.ds.Event(), machineIDs)
+		return err
+	})
+
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+
+	return &machineLookup{
+		networks:   networks,
+		events:     events,
+		partitions: partitions,
+		sizes:      sizes,
+		images:     images,
+		fsls:       fsls,
+	}, nil
+}
+
 func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine) (*apiv2.Machine, error) {
+	res, err := r.convertToProtoList(ctx, []*metal.Machine{m})
+	if err != nil {
+		return nil, err
+	}
+
+	return res[0], nil
+}
+
+func (r *machineRepository) convertToProtoList(ctx context.Context, ms []*metal.Machine) ([]*apiv2.Machine, error) {
+	l, err := r.prefetchMachineLookup(ctx, ms)
+	if err != nil {
+		return nil, err
+	}
+
+	res := make([]*apiv2.Machine, 0, len(ms))
+	for _, m := range ms {
+		converted, err := r.convertMachine(m, l)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, converted)
+	}
+
+	return res, nil
+}
+
+// convertMachine converts a machine to its api representation, it must not do any backend calls.
+func (r *machineRepository) convertMachine(m *metal.Machine, l *machineLookup) (*apiv2.Machine, error) {
 	var (
 		labels           *apiv2.Labels
 		allocationLabels *apiv2.Labels
@@ -347,16 +777,10 @@ func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine
 	}
 
 	// For machines which are initially created there is no known partition yet
-	partition, err := r.s.Partition().Get(ctx, m.PartitionID)
-	if err != nil && !errorutil.IsNotFound(err) {
-		return nil, err
-	}
+	partition := l.partitions[m.PartitionID]
 	// For machines which are initially created there is no known size yet
-	size, err = r.s.Size().Get(ctx, m.SizeID)
-	if err != nil {
-		if !errorutil.IsNotFound(err) {
-			return nil, err
-		}
+	size, ok := l.sizes[m.SizeID]
+	if !ok {
 		size = r.s.Size().AdditionalMethods().unknownSize()
 	}
 
@@ -391,17 +815,16 @@ func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine
 	}
 
 	for _, nic := range m.Hardware.Nics {
-		var neighs []*apiv2.MachineNic
+		var neighs []*apiv2.NeighborNic
 		for _, neigh := range nic.Neighbors {
-			neighs = append(neighs, &apiv2.MachineNic{
+			neighs = append(neighs, &apiv2.NeighborNic{
 				Hostname:   neigh.Hostname,
-				Mac:        string(neigh.MacAddress), //nolint:staticcheck
 				Name:       neigh.Name,
 				Identifier: neigh.Identifier,
 			})
 		}
 		nics = append(nics, &apiv2.MachineNic{
-			Mac:        string(nic.MacAddress), //nolint:staticcheck
+			Mac:        string(nic.MacAddress),
 			Name:       nic.Name,
 			Identifier: nic.Identifier,
 			Neighbors:  neighs,
@@ -419,15 +842,15 @@ func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine
 	if m.Allocation != nil {
 		alloc := m.Allocation
 
-		image, err := r.s.Image().Get(ctx, alloc.ImageID)
-		if err != nil {
-			return nil, err
+		image, ok := l.images[alloc.ImageID]
+		if !ok {
+			return nil, errorutil.NotFound("no image with id %q found", alloc.ImageID)
 		}
 
 		if alloc.FilesystemLayout != nil {
-			filesystemLayout, err = r.s.FilesystemLayout().Get(ctx, alloc.FilesystemLayout.ID)
-			if err != nil {
-				return nil, err
+			filesystemLayout, ok = l.fsls[alloc.FilesystemLayout.ID]
+			if !ok {
+				return nil, errorutil.NotFound("no filesystemlayout with id %q found", alloc.FilesystemLayout.ID)
 			}
 		}
 
@@ -494,9 +917,9 @@ func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine
 		}
 
 		for _, nw := range alloc.MachineNetworks {
-			metalNetwork, err := r.s.ds.Network().Get(ctx, nw.NetworkID)
-			if err != nil {
-				return nil, err
+			metalNetwork, ok := l.networks[nw.NetworkID]
+			if !ok {
+				return nil, errorutil.NotFound("no network with id %q found", nw.NetworkID)
 			}
 			networkType, err := metal.FromNetworkType(metalNetwork.NetworkType)
 			if err != nil {
@@ -588,12 +1011,7 @@ func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine
 		Allocation: allocation,
 	}
 
-	event, err := r.s.ds.Event().Get(ctx, m.ID)
-	if err != nil && !errorutil.IsNotFound(err) {
-		return nil, err
-	}
-
-	if event != nil {
+	if event, ok := l.events[m.ID]; ok {
 
 		liveliness, err := enum.GetEnum[apiv2.MachineLiveliness](strings.ToLower(string(event.Liveliness)))
 		if err != nil {
@@ -650,98 +1068,6 @@ func (r *machineRepository) convertToProto(ctx context.Context, m *metal.Machine
 	return result, nil
 }
 
-func (r *machineRepository) Decommission(ctx context.Context, req *apiv2.MachineServiceDeleteRequest) (*apiv2.MachineServiceDeleteResponse, error) {
-	if r.scope == nil {
-		return nil, errorutil.FailedPrecondition("machines can only be decommissioned with scope")
-	}
-
-	m, err := r.get(ctx, req.Uuid)
-	if err != nil {
-		return nil, err
-	}
-
-	ok := r.matchScope(m)
-	if !ok {
-		return nil, errorutil.NotFound("%T with id %q not found", m, req.Uuid)
-	}
-
-	if err := r.validateDecommission(ctx, m); err != nil {
-		return nil, errorutil.WrapConnectErr(connect.CodeInvalidArgument, err)
-	}
-
-	var (
-		alloc                    = pointer.SafeDeref(m.Allocation)
-		machineIpAllocationUUIDs []string
-		headscaleNodeID          *uint64
-	)
-
-	for _, nw := range alloc.MachineNetworks {
-		for _, ipAddress := range nw.IPs {
-			ip, err := r.s.IP(req.Project).Get(ctx, ipAddress)
-			if err != nil {
-				if errorutil.IsNotFound(err) {
-					continue
-				}
-
-				return nil, err
-			}
-
-			machineIpAllocationUUIDs = append(machineIpAllocationUUIDs, ip.Uuid)
-		}
-	}
-
-	if alloc.Role == metal.RoleFirewall && r.s.UnscopedVPN().Enabled() && alloc.VPN != nil {
-		node, err := r.s.VPN(alloc.Project).getNode(ctx, m.ID, alloc.Project)
-
-		switch {
-		case err == nil:
-			headscaleNodeID = &node.Id
-		case errorutil.IsNotFound(err):
-			// noop
-		default:
-			return nil, errorutil.Internal("unable to retrieve vpn node: %w", err)
-		}
-	}
-
-	if err := r.SendEvent(ctx, m.ID, &apiv2.MachineProvisioningEvent{
-		Event:   apiv2.MachineProvisioningEventType_MACHINE_PROVISIONING_EVENT_TYPE_MACHINE_RECLAIM,
-		Message: "reclaiming machine",
-		Time:    timestamppb.Now(),
-	}); err != nil {
-		return nil, errorutil.Internal("unable to write provisioning event: %w", err)
-	}
-
-	info, err := r.s.task.NewTask(&task.MachineDecommissionPayload{
-		AllocationUUID:           alloc.UUID,
-		HeadscaleNodeID:          headscaleNodeID,
-		MachineIpAllocationUUIDs: machineIpAllocationUUIDs,
-		Partition:                m.PartitionID,
-		Project:                  alloc.Project,
-		RackID:                   m.RackID,
-		UUID:                     m.ID,
-	})
-	if err != nil {
-		return nil, errorutil.NewInternal(err)
-	}
-
-	r.s.log.Info("machine decommission enqueued, polling for completion", "info", info)
-
-	if _, err = r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
-	}
-
-	converted, err := r.convertToProto(ctx, m)
-	if err != nil {
-		return nil, protoConversionError(err)
-	}
-
-	converted.Meta.DeletionTaskId = &info.ID
-
-	return &apiv2.MachineServiceDeleteResponse{
-		Machine: converted,
-	}, nil
-}
-
 func (r *machineRepository) Register(ctx context.Context, req *infrav2.BootServiceRegisterRequest) (*metal.Machine, error) {
 	if req.Uuid == "" {
 		return nil, errorutil.InvalidArgument("uuid is empty")
@@ -780,14 +1106,13 @@ func (r *machineRepository) Register(ctx context.Context, req *infrav2.BootServi
 		for _, neigh := range nic.Neighbors {
 			neighs = append(neighs, metal.Nic{
 				Name:       neigh.Name,
-				MacAddress: neigh.Mac, //nolint:staticcheck
 				Hostname:   neigh.Hostname,
 				Identifier: neigh.Identifier,
 			})
 		}
 		nics = append(nics, metal.Nic{
 			Name:       nic.Name,
-			MacAddress: nic.Mac, //nolint:staticcheck
+			MacAddress: nic.Mac,
 			Identifier: nic.Identifier,
 			Neighbors:  neighs,
 		})
@@ -908,8 +1233,8 @@ func (r *machineRepository) Register(ctx context.Context, req *infrav2.BootServi
 
 	r.s.log.Info("machine registration task enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err := r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return m, nil
@@ -956,377 +1281,11 @@ func (r *machineRepository) InstallationSucceeded(ctx context.Context, req *infr
 
 	r.s.log.Info("machine installation succeed enqueued, polling for completion", "info", info)
 
-	if _, err := r.s.Task().WatchForTaskCompletion(ctx, nil, info.Queue, info.ID); err != nil {
-		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	if _, err := r.s.Task().WatchForTaskSuccess(ctx, nil, info.Queue, info.ID); err != nil {
+		return nil, err
 	}
 
 	return m, nil
-}
-
-func (r *machineRepository) UpdateBMCInfo(ctx context.Context, req *infrav2.UpdateBMCInfoRequest) (*infrav2.UpdateBMCInfoResponse, error) {
-	if req.Partition == "" {
-		return nil, errorutil.InvalidArgument("partition id must not be empty")
-	}
-
-	partition, err := r.s.ds.Partition().Get(ctx, req.Partition)
-	if err != nil {
-		return nil, err
-	}
-
-	ms, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(&apiv2.MachineQuery{Partition: &partition.ID})...)
-	if err != nil {
-		return nil, err
-	}
-
-	machinesByID := make(map[string]*metal.Machine)
-	for _, m := range ms {
-		machinesByID[m.ID] = m
-	}
-
-	var (
-		resp = &infrav2.UpdateBMCInfoResponse{
-			UpdatedMachines: []string{},
-			CreatedMachines: []string{},
-		}
-	)
-
-	// create empty machines for uuids that are not yet known
-	for _, report := range req.BmcReports {
-		if _, ok := machinesByID[report.Uuid]; ok {
-			continue
-		}
-
-		m := &metal.Machine{
-			ID:          report.Uuid,
-			PartitionID: partition.ID,
-			IPMI: metal.IPMI{
-				Address:     report.Bmc.Address,
-				LastUpdated: time.Now(),
-				MacAddress:  report.Bmc.Mac,
-			},
-		}
-
-		ledstate, err := metal.LEDStateFrom(report.LedState.Value)
-		if err == nil {
-			m.LEDState = metal.ChassisIdentifyLEDState{
-				Value: ledstate,
-			}
-		} else {
-			r.s.log.Error("unable to decode ledstate", "id", report.Uuid, "ledstate", report.LedState.Value, "error", err)
-		}
-
-		_, err = r.s.ds.Machine().Create(ctx, m)
-		if err != nil {
-			r.s.log.Error("could not create machine", "id", report.Uuid, "ipmi-ip", report.Bmc.Address, "m", m, "err", err)
-			continue
-		}
-
-		resp.CreatedMachines = append(resp.CreatedMachines, report.Uuid)
-	}
-
-	// update machine bmc data if bmc ip changed
-	for _, report := range req.BmcReports {
-		machine, ok := machinesByID[report.Uuid]
-		if !ok {
-			continue
-		}
-
-		if slices.Contains(resp.CreatedMachines, report.Uuid) {
-			continue
-		}
-
-		// machine was created by a PXE boot event and has no partition set.
-		if machine.PartitionID == "" {
-			machine.PartitionID = partition.ID
-		}
-
-		if machine.PartitionID != partition.ID {
-			r.s.log.Error("could not update machine because overlapping id found", "id", report.Uuid, "machine", machine, "partition", req.Partition)
-			continue
-		}
-
-		// FRU
-		if report.Fru != nil {
-			fru := report.Fru
-			machine.IPMI.Fru.ChassisPartSerial = pointer.SafeDerefOrDefault(fru.ChassisPartSerial, machine.IPMI.Fru.ChassisPartSerial)
-			machine.IPMI.Fru.ChassisPartNumber = pointer.SafeDerefOrDefault(fru.ChassisPartNumber, machine.IPMI.Fru.ChassisPartNumber)
-			machine.IPMI.Fru.BoardMfg = pointer.SafeDerefOrDefault(fru.BoardMfg, machine.IPMI.Fru.BoardMfg)
-			machine.IPMI.Fru.BoardMfgSerial = pointer.SafeDerefOrDefault(fru.BoardMfgSerial, machine.IPMI.Fru.BoardMfgSerial)
-			machine.IPMI.Fru.BoardPartNumber = pointer.SafeDerefOrDefault(fru.BoardPartNumber, machine.IPMI.Fru.BoardPartNumber)
-			machine.IPMI.Fru.ProductManufacturer = pointer.SafeDerefOrDefault(fru.ProductManufacturer, machine.IPMI.Fru.ProductManufacturer)
-			machine.IPMI.Fru.ProductSerial = pointer.SafeDerefOrDefault(fru.ProductSerial, machine.IPMI.Fru.ProductSerial)
-			machine.IPMI.Fru.ProductPartNumber = pointer.SafeDerefOrDefault(fru.ProductPartNumber, machine.IPMI.Fru.ProductPartNumber)
-		}
-
-		if report.Bios != nil {
-			if report.Bios.Version != "" {
-				machine.BIOS.Version = report.Bios.Version
-			}
-			if report.Bios.Vendor != "" {
-				machine.BIOS.Vendor = report.Bios.Vendor
-			}
-			if report.Bios.Date != "" {
-				machine.BIOS.Date = report.Bios.Date
-			}
-		}
-
-		if report.Bmc != nil {
-			if report.Bmc.Version != "" {
-				machine.IPMI.BMCVersion = report.Bmc.Version
-			}
-			if report.Bmc.Address != "" {
-				machine.IPMI.Address = report.Bmc.Address
-			}
-			if report.Bmc.Interface != "" {
-				machine.IPMI.Interface = report.Bmc.Interface
-			}
-			if report.Bmc.Mac != "" {
-				machine.IPMI.MacAddress = report.Bmc.Mac
-			}
-			if report.Bmc.User != "" {
-				machine.IPMI.User = report.Bmc.User
-			}
-			if report.Bmc.Password != "" {
-				machine.IPMI.Password = report.Bmc.Password
-			}
-			if report.Bmc.PowerState != "" {
-				machine.IPMI.PowerState = report.Bmc.PowerState
-			}
-		}
-
-		if report.PowerMetric != nil {
-			machine.IPMI.PowerMetric = &metal.PowerMetric{
-				AverageConsumedWatts: report.PowerMetric.AverageConsumedWatts,
-				IntervalInMin:        report.PowerMetric.IntervalInMin,
-				MaxConsumedWatts:     report.PowerMetric.MaxConsumedWatts,
-				MinConsumedWatts:     report.PowerMetric.MinConsumedWatts,
-			}
-		}
-
-		var powerSupplies metal.PowerSupplies
-		for _, ps := range report.PowerSupplies {
-			powerSupplies = append(powerSupplies, metal.PowerSupply{
-				Status: metal.PowerSupplyStatus{
-					Health: ps.Health,
-					State:  ps.State,
-				},
-			})
-		}
-		machine.IPMI.PowerSupplies = powerSupplies
-
-		if report.LedState != nil {
-			ledstate, err := metal.LEDStateFrom(report.LedState.Value)
-			if err == nil {
-				machine.LEDState = metal.ChassisIdentifyLEDState{
-					Value:       ledstate,
-					Description: machine.LEDState.Description,
-				}
-			} else {
-				r.s.log.Error("unable to decode ledstate", "id", report.Uuid, "ledstate", report.LedState.Value, "error", err)
-			}
-		}
-		machine.IPMI.LastUpdated = time.Now()
-
-		err = r.s.ds.Machine().Update(ctx, machine)
-		if err != nil {
-			r.s.log.Error("could not update machine", "id", report.Uuid, "ip", report.Bmc.Address, "machine", machine, "err", err)
-			continue
-		}
-
-		resp.UpdatedMachines = append(resp.UpdatedMachines, report.Uuid)
-	}
-
-	return resp, nil
-}
-
-func (r *machineRepository) GetBMC(ctx context.Context, req *adminv2.MachineServiceGetBMCRequest) (*adminv2.MachineServiceGetBMCResponse, error) {
-	machine, err := r.s.ds.Machine().Get(ctx, req.Uuid)
-	if err != nil {
-		return nil, err
-	}
-
-	if ok := r.matchScope(machine); !ok {
-		return nil, errorutil.NotFound("%T with id %q not found", machine, req.Uuid)
-	}
-
-	details := &apiv2.MachineBMCDetails{
-		Uuid:      machine.ID,
-		Partition: machine.PartitionID,
-		Rack:      machine.RackID,
-		Room:      machine.RoomID,
-		Size:      machine.SizeID,
-		BmcReport: r.convertToBMCReport(machine),
-	}
-
-	return &adminv2.MachineServiceGetBMCResponse{
-		BmcDetails: details,
-	}, nil
-}
-
-func (r *machineRepository) ListBMC(ctx context.Context, req *adminv2.MachineServiceListBMCRequest) (*adminv2.MachineServiceListBMCResponse, error) {
-	machines, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(req.Query)...)
-	if err != nil {
-		return nil, err
-	}
-
-	var bmcDetails []*apiv2.MachineBMCDetails
-	for _, machine := range machines {
-		details := &apiv2.MachineBMCDetails{
-			Uuid:      machine.ID,
-			Partition: machine.PartitionID,
-			Rack:      machine.RackID,
-			Room:      machine.RackID,
-			Size:      machine.SizeID,
-			BmcReport: r.convertToBMCReport(machine),
-		}
-		bmcDetails = append(bmcDetails, details)
-	}
-
-	slices.SortStableFunc(bmcDetails, func(a, b *apiv2.MachineBMCDetails) int {
-		if a.Uuid >= b.Uuid {
-			return 1
-		}
-		if a.Uuid < b.Uuid {
-			return -1
-		}
-
-		return 0
-	})
-
-	return &adminv2.MachineServiceListBMCResponse{
-		BmcDetails: bmcDetails,
-	}, nil
-}
-
-func (r *machineRepository) convertToBMCReport(machine *metal.Machine) *apiv2.MachineBMCReport {
-	var (
-		bmc           *apiv2.MachineBMC
-		bios          *apiv2.MachineBios
-		fru           *apiv2.MachineFRU
-		powerMetric   *apiv2.MachinePowerMetric
-		powerSupplies = []*apiv2.MachinePowerSupply{}
-	)
-
-	for _, ps := range machine.IPMI.PowerSupplies {
-		powerSupplies = append(powerSupplies, &apiv2.MachinePowerSupply{
-			Health: ps.Status.Health,
-			State:  ps.Status.State,
-		})
-	}
-
-	if machine.IPMI.PowerMetric != nil {
-		powerMetric = &apiv2.MachinePowerMetric{
-			AverageConsumedWatts: machine.IPMI.PowerMetric.AverageConsumedWatts,
-			MaxConsumedWatts:     machine.IPMI.PowerMetric.MaxConsumedWatts,
-			MinConsumedWatts:     machine.IPMI.PowerMetric.MinConsumedWatts,
-			IntervalInMin:        machine.IPMI.PowerMetric.IntervalInMin,
-		}
-	}
-
-	fru = &apiv2.MachineFRU{
-		ChassisPartNumber:   &machine.IPMI.Fru.ChassisPartNumber,
-		ChassisPartSerial:   &machine.IPMI.Fru.ChassisPartSerial,
-		BoardMfg:            &machine.IPMI.Fru.BoardMfg,
-		BoardMfgSerial:      &machine.IPMI.Fru.BoardMfgSerial,
-		BoardPartNumber:     &machine.IPMI.Fru.BoardPartNumber,
-		ProductManufacturer: &machine.IPMI.Fru.ProductManufacturer,
-		ProductPartNumber:   &machine.IPMI.Fru.ProductPartNumber,
-		ProductSerial:       &machine.IPMI.Fru.ProductSerial,
-	}
-
-	bmc = &apiv2.MachineBMC{
-		Address:    machine.IPMI.Address,
-		Mac:        machine.IPMI.MacAddress,
-		User:       machine.IPMI.User,
-		Password:   machine.IPMI.Password,
-		Interface:  machine.IPMI.Interface,
-		Version:    machine.IPMI.BMCVersion,
-		PowerState: machine.IPMI.PowerState,
-	}
-
-	bios = &apiv2.MachineBios{
-		Version: machine.BIOS.Version,
-		Vendor:  machine.BIOS.Vendor,
-		Date:    machine.BIOS.Date,
-	}
-
-	bmcReport := &apiv2.MachineBMCReport{
-		Uuid:          machine.ID,
-		Bmc:           bmc,
-		Bios:          bios,
-		Fru:           fru,
-		PowerMetric:   powerMetric,
-		PowerSupplies: powerSupplies,
-		LedState: &apiv2.MachineChassisIdentifyLEDState{
-			Value:       string(machine.LEDState.Value),
-			Description: machine.LEDState.Description,
-		},
-		UpdatedAt: timestamppb.New(machine.IPMI.LastUpdated),
-	}
-	return bmcReport
-}
-
-type machineBMCCommandOption any
-
-type syncOpt struct {
-	sync bool
-}
-
-func RunSync(sync bool) machineBMCCommandOption {
-	return &syncOpt{
-		sync: sync,
-	}
-}
-
-func (r *machineRepository) MachineBMCCommand(ctx context.Context, machineUUID, partition string, command apiv2.MachineBMCCommand, opts ...machineBMCCommandOption) (string, error) {
-	cmdString, err := enum.GetStringValue(command)
-	if err != nil {
-		return "", errorutil.InvalidArgument("unknown command: %s", command)
-	}
-
-	// as we have a write timeout of 60 seconds, we choose something lower
-	const bmcCommandTimeout = 45 * time.Second
-
-	var (
-		runSync   = true
-		cmd       = *cmdString
-		commandId = machineUUID + ":machine-bmc-command:" + cmd
-	)
-
-	for _, opt := range opts {
-		switch o := opt.(type) {
-		case *syncOpt:
-			runSync = o.sync
-		default:
-			return "", fmt.Errorf("unknown bmc command opt: %T", o)
-		}
-	}
-
-	info, err := r.s.task.NewTask(&task.MachineBMCCommandPayload{
-		UUID:      machineUUID,
-		Partition: partition,
-		Command:   cmd,
-		CommandID: commandId,
-	},
-		asynq.Timeout(bmcCommandTimeout),
-		asynq.MaxRetry(0),
-	)
-	if err != nil {
-		return "", err
-	}
-
-	r.s.log.Info("machine bmc command enqueued", "info", info)
-
-	if runSync {
-		if _, err = r.s.Task().WatchForTaskCompletion(ctx, &task.WatchConfig{
-			Timeout:  new(bmcCommandTimeout),
-			Interval: new(1 * time.Second),
-		}, info.Queue, info.ID); err != nil {
-			return info.ID, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
-		}
-	}
-
-	return info.ID, nil
 }
 
 func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWaitRequest, srv *connect.ServerStream[infrav2.BootServiceWaitResponse]) error {
@@ -1335,13 +1294,18 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		log       = r.s.log.With("machine-id", machineID)
 
 		getAllocation = func() (*apiv2.MachineAllocation, error) {
-			machine, err := r.s.UnscopedMachine().Get(ctx, machineID)
+			machine, err := r.s.UnscopedMachine().AdditionalMethods().get(ctx, machineID)
 			if err != nil {
 				return nil, err
 			}
 
-			if machine.Allocation != nil {
-				return machine.Allocation, nil
+			if machine.Allocation != nil && !machine.PreAllocated {
+				converted, err := r.s.UnscopedMachine().AdditionalMethods().convertToProto(ctx, machine)
+				if err != nil {
+					return nil, err
+				}
+
+				return converted.Allocation, nil
 			}
 
 			return nil, nil
@@ -1366,20 +1330,28 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 		return nil
 	}
 
-	log.Debug("set machine waiting flag to true")
-
-	err = r.setMachineWaitingFlag(ctx, machineID, true)
+	lease, err := r.s.lease.Acquire(ctx, "machine-wait-"+machineID)
 	if err != nil {
 		return err
 	}
 	defer func() {
+		if !lease.Release(context.Background()) {
+			log.Debug("lease was taken over by another wait stream, not resetting waiting flag")
+			return
+		}
+
 		log.Debug("set machine waiting flag to false")
 
-		err = r.setMachineWaitingFlag(context.Background(), machineID, false)
-		if err != nil {
+		if err := r.setMachineWaitingFlag(context.Background(), machineID, false); err != nil {
 			log.Error("unable to toggle machine waiting flag back to false", "error", err)
 		}
 	}()
+
+	log.Debug("set machine waiting flag to true")
+
+	if err = r.setMachineWaitingFlag(ctx, machineID, true); err != nil {
+		return err
+	}
 
 	changes, err := r.s.ds.Machine().Watch(ctx, machineID)
 	if err != nil {
@@ -1393,7 +1365,17 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 				return fmt.Errorf("stream was closed unexpectedly")
 			}
 
-			if change.New == nil || change.New.Allocation == nil {
+			if change.New == nil || change.New.Allocation == nil || change.New.PreAllocated {
+				// an old hanging wait stream might toggle this to false
+				// this should not happen with correctly configured keepalive on reverse-proxy,
+				// but it does not hurt to reinforce there's a stream client waiting here
+
+				if !change.New.Waiting {
+					if err := r.setMachineWaitingFlag(ctx, machineID, true); err != nil {
+						return err
+					}
+				}
+
 				continue
 			}
 
@@ -1440,77 +1422,17 @@ func (r *machineRepository) Wait(ctx context.Context, req *infrav2.BootServiceWa
 
 			return nil
 
+		case <-lease.Lost():
+			log.Info("another wait stream took over for this machine, ending this one")
+
+			return errorutil.Aborted("another wait stream took over for machine %s", machineID)
+
 		case <-ctx.Done():
 			log.Debug("machine wait ended", "allocation", alloc)
 
 			return nil
 		}
 	}
-}
-
-func (r *machineRepository) WaitForBMCCommand(ctx context.Context, req *infrav2.WaitForBMCCommandRequest, stream *connect.ServerStream[infrav2.WaitForBMCCommandResponse]) error {
-	// Stream messages to client
-	cmdChan := r.s.queue.WaitMachineCommand(ctx, req.Partition)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case msg, ok := <-cmdChan:
-			if !ok {
-				return nil
-			}
-
-			r.s.log.Debug("waitformachineevent received", "message", msg)
-
-			m, err := r.s.ds.Machine().Get(ctx, msg.UUID)
-			if err != nil {
-				return errorutil.Internal("unable to get machine for machinecommand %w", err)
-			}
-			cmd, err := enum.GetEnum[apiv2.MachineBMCCommand](msg.Command)
-			if err != nil {
-				return errorutil.Internal("unable to decode machinecommand %w", err)
-			}
-			ipmi := m.IPMI
-			resp := &infrav2.WaitForBMCCommandResponse{
-				Uuid:       m.ID,
-				BmcCommand: cmd,
-				CommandId:  msg.CommandID,
-				MachineBmc: &apiv2.MachineBMC{
-					Address:  ipmi.Address,
-					User:     ipmi.User,
-					Password: ipmi.Password,
-				},
-			}
-
-			err = stream.Send(resp)
-			if err != nil {
-				return errorutil.Internal("unable to send response into stream %w", err)
-			}
-
-			r.s.log.Debug("waitformachineevent sent to stream", "response", resp)
-		}
-	}
-}
-
-func (r *machineRepository) BMCCommandDone(ctx context.Context, req *infrav2.BMCCommandDoneRequest) (*infrav2.BMCCommandDoneResponse, error) {
-	err := r.s.queue.PushMachineCommandDone(ctx, req.CommandId, task.BMCCommandDonePayload{Error: req.Error})
-	if err != nil {
-		return nil, err
-	}
-	return &infrav2.BMCCommandDoneResponse{}, nil
-}
-
-func (r *machineRepository) GetConsolePassword(ctx context.Context, machineUUID string) (string, error) {
-	m, err := r.s.ds.Machine().Get(ctx, machineUUID)
-	if err != nil {
-		return "", err
-	}
-	if m.Allocation == nil {
-		return "", errorutil.FailedPrecondition("machine %s is not allocated", machineUUID)
-	}
-
-	return m.Allocation.ConsolePassword, nil
 }
 
 func (r *machineRepository) SetState(ctx context.Context, req *adminv2.MachineServiceSetStateRequest) (*adminv2.MachineServiceSetStateResponse, error) {
@@ -1713,7 +1635,7 @@ func (r *machineRepository) Resurrect(ctx context.Context) ([]*apiv2.Machine, er
 		if isDead || provisioningEvents.FailedMachineReclaim {
 			log.Info("resurrecting machine", "liveliness", provisioningEvents.Liveliness, "since", time.Since(*provisioningEvents.LastEventTime).String())
 
-			if _, err := r.MachineBMCCommand(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED, RunSync(false)); err != nil {
+			if _, err := r.MachineBMCCommandTask(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED, RunSync(false)); err != nil {
 				log.Error("error during machine resurrection", "error", err)
 				continue
 			}
@@ -1888,7 +1810,7 @@ func (r *Store) MachineInstallationSucceededHandleFn(ctx context.Context, t *asy
 	if err != nil {
 		return err
 	}
-	if m.Allocation.UUID != payload.AllocationUUID {
+	if m.Allocation == nil || m.Allocation.UUID != payload.AllocationUUID {
 		return fmt.Errorf("%w machine %q because allocation changed", asynq.SkipRetry, payload.UUID)
 	}
 
@@ -1903,7 +1825,7 @@ func (r *Store) MachineInstallationSucceededHandleFn(ctx context.Context, t *asy
 	if _, err := r.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, m, payload.Vrf); err != nil {
 		return err
 	}
-	_, err = r.UnscopedMachine().AdditionalMethods().MachineBMCCommand(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_CREATED, RunSync(false))
+	_, err = r.UnscopedMachine().AdditionalMethods().MachineBMCCommandTask(ctx, m.ID, m.PartitionID, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_CREATED, RunSync(false))
 	if err != nil {
 		return fmt.Errorf("unable to send machine bmc command to trigger boot to disk: %w", err)
 	}
@@ -1962,217 +1884,5 @@ func (r *Store) MachineRegisterHandleFn(ctx context.Context, t *asynq.Task) erro
 	}
 
 	r.log.Debug("machine was registered", "machine", payload.UUID)
-	return nil
-}
-
-func (r *Store) MachineDecommissionHandleFn(ctx context.Context, t *asynq.Task) error {
-	payload, err := task.DecodePayload[*task.MachineDecommissionPayload](t.Payload())
-	if err != nil {
-		return err
-	}
-
-	var g errgroup.Group
-
-	// as the asn and headcale nodes do not have allocation uuids, we need to release them first
-	// this way we can ensure no interference with new machine allocations
-
-	g.Go(func() error {
-		return r.UnscopedMachine().AdditionalMethods().releaseAsnTask(ctx, payload)
-	})
-
-	g.Go(func() error {
-		return r.UnscopedMachine().AdditionalMethods().releaseVpnNodeTask(ctx, payload)
-	})
-
-	if err := g.Wait(); err != nil {
-		return err
-	}
-
-	g.Go(func() error {
-		return r.UnscopedMachine().AdditionalMethods().releaseAllocationTask(ctx, payload)
-	})
-
-	g.Go(func() error {
-		return r.UnscopedMachine().AdditionalMethods().releaseMachineIPsTask(ctx, payload)
-	})
-
-	if err := g.Wait(); err != nil {
-		return err
-	}
-
-	r.log.Debug("send bmc command to decommission machine")
-
-	taskID, err := r.UnscopedMachine().AdditionalMethods().MachineBMCCommand(ctx, payload.UUID, payload.Partition, apiv2.MachineBMCCommand_MACHINE_BMC_COMMAND_MACHINE_DELETED)
-	if err != nil {
-		return fmt.Errorf("unable to send machine delete bmc command: %w", err)
-	}
-
-	if _, err := r.Task().WatchForTaskCompletion(ctx, nil, "default", taskID); err != nil {
-		return fmt.Errorf("metal-bmc did not complete machine delete task: %w", err)
-	}
-
-	r.log.Debug("machine delete bmc command issued")
-
-	// TODO: the function signature is a bit unfortunate for the machine deletion because we do not have the full machine in the payload but only id and rack id is needed
-	if _, err := r.Switch().AdditionalMethods().SetVrfAtSwitches(ctx, &metal.Machine{
-		ID:     payload.UUID,
-		RackID: payload.RackID,
-	}, ""); err != nil {
-		return fmt.Errorf("unable to set machine back into pxe boot vrf: %w", err)
-	}
-
-	r.log.Debug("machine decommission triggered switch reconfiguration")
-
-	return nil
-}
-
-func (r *Store) MachineBMCCommandHandleFn(ctx context.Context, t *asynq.Task) error {
-	payload, err := task.DecodePayload[*task.MachineBMCCommandPayload](t.Payload())
-	if err != nil {
-		return err
-	}
-
-	r.log.Info("machine bmc command handler", "machine", payload.UUID, "command", payload.Command)
-
-	if err := r.queue.PushMachineCommand(ctx, payload.Partition, payload); err != nil {
-		return err
-	}
-
-	select {
-	case result := <-r.queue.WaitMachineCommandDone(ctx, payload.CommandID):
-		r.log.Debug("machine bmc command handler done received", "result", result)
-		if result.Error != nil {
-			if _, writeErr := t.ResultWriter().Write([]byte(*result.Error)); writeErr != nil {
-				r.log.Warn("machine bmc command handler could not command execution error to task result", "error", writeErr)
-			}
-			return errors.New(*result.Error)
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (r *machineRepository) releaseVpnNodeTask(ctx context.Context, payload *task.MachineDecommissionPayload) error {
-	r.s.log.Debug("machine delete attempting to delete vpn node", "vpn-user-id", payload.Project, "vpn-node-id", payload.UUID)
-
-	if !r.s.VPN(payload.Project).Enabled() {
-		return nil
-	}
-
-	if payload.HeadscaleNodeID == nil {
-		return nil
-	}
-
-	// if in the meantime someone else allocated the machine and created a vpn node, we do not want to erase it
-	// so check if it's used somewhere else
-
-	resp, err := r.s.UnscopedVPN().ListNodes(ctx, &adminv2.VPNServiceListNodesRequest{
-		Project: &payload.Project,
-	})
-	if err != nil {
-		return fmt.Errorf("unable to list vpn nodes: %w", err)
-	}
-
-	for _, node := range resp.Nodes {
-		if node.Id != *payload.HeadscaleNodeID {
-			// somebody else has it, do not release
-			return nil
-		}
-	}
-
-	if _, err := r.s.VPN(payload.Project).DeleteNode(ctx, payload.UUID, payload.Project); err != nil {
-		if errorutil.IsNotFound(err) {
-			return nil
-		}
-
-		return fmt.Errorf("unable to delete vpn node: %w", err)
-	}
-
-	r.s.log.Debug("machine delete deleted vpn node", "vpn-user-id", payload.Project, "vpn-node-id", payload.UUID)
-
-	return nil
-}
-
-func (r *machineRepository) releaseAllocationTask(ctx context.Context, payload *task.MachineDecommissionPayload) error {
-	r.s.log.Debug("machine delete attempting to remove allocation", "allocation-uuid", payload.AllocationUUID)
-
-	m, err := r.s.ds.Machine().Find(ctx, filters.MachineQuery(&apiv2.MachineQuery{
-		Allocation: &apiv2.MachineAllocationQuery{
-			Uuid: &payload.AllocationUUID,
-		},
-	})...)
-	if err != nil {
-		if errorutil.IsNotFound(err) {
-			return nil
-		}
-
-		return fmt.Errorf("unable to find machine: %w", err)
-	}
-
-	m.Allocation = nil
-	m.PreAllocated = false
-
-	if err := r.s.ds.Machine().Update(ctx, m); err != nil {
-		return fmt.Errorf("unable to remove machine allocation: %w", err)
-	}
-
-	r.s.log.Debug("machine delete removed allocation", "allocation-uuid", payload.AllocationUUID)
-
-	return nil
-}
-
-func (r *machineRepository) releaseMachineIPsTask(ctx context.Context, payload *task.MachineDecommissionPayload) error {
-	r.s.log.Debug("machine delete attempting to release ips", "allocation-uuid", payload.AllocationUUID)
-
-	var g errgroup.Group
-
-	for _, uuid := range payload.MachineIpAllocationUUIDs {
-		g.Go(func() error {
-			ip, err := r.s.ds.IP().Find(ctx, filters.IP(&apiv2.IPQuery{
-				Uuid: &uuid,
-			})...)
-			if err != nil {
-				if errorutil.IsNotFound(err) {
-					return nil
-				}
-
-				return fmt.Errorf("unable to find ip %q: %w", uuid, err)
-			}
-
-			switch ip.Type {
-			case metal.Static:
-				if !ip.HasMachineId(payload.UUID) {
-					return nil
-				}
-
-				ip.RemoveMachineId(payload.UUID)
-
-				if err := r.s.ds.IP().Update(ctx, ip); err != nil {
-					return fmt.Errorf("unable to remove machine tag from static ip %q: %w", uuid, err)
-				}
-
-				r.s.log.Debug("machine delete untagged machine from static ip", "ip", ip.IPAddress)
-
-				return nil
-			case metal.Ephemeral:
-				fallthrough
-
-			default:
-				if _, err := r.s.IP(ip.ProjectID).AdditionalMethods().delete(ctx, ip); err != nil {
-					return fmt.Errorf("unable to free machine ip %q: %w", uuid, err)
-				}
-
-				r.s.log.Debug("machine delete released ephemeral ip", "ip", ip.IPAddress)
-
-				return nil
-			}
-		})
-	}
-
-	if err := g.Wait(); err != nil {
-		return err
-	}
-
 	return nil
 }

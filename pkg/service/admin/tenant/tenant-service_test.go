@@ -215,6 +215,14 @@ func Test_tenantServiceServer_Create(t *testing.T) {
 			},
 			wantErr: nil,
 		},
+		{
+			name: "tenant is missing",
+			rq: &adminv2.TenantServiceCreateRequest{
+				Login: new("abc"),
+			},
+			want:    nil,
+			wantErr: errorutil.InvalidArgument("tenant must be specified"),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,7 +259,9 @@ func Test_tenantServiceServer_Create(t *testing.T) {
 				t.Errorf("%v, want %v diff: %s", got, tt.want, diff)
 			}
 
-			assert.NotEmpty(t, got.Tenant.Login)
+			if tt.wantErr == nil {
+				assert.NotEmpty(t, got.Tenant.Login)
+			}
 		})
 	}
 }

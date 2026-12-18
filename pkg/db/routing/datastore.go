@@ -37,6 +37,7 @@ type Datastore struct {
 	sw                  storage.Storage[*metal.Switch]
 	switchStatus        storage.Storage[*metal.SwitchStatus]
 	event               storage.Storage[*metal.ProvisioningEventContainer]
+	environment         storage.Storage[*metal.Environment]
 
 	// postgresTables are the tables of all entities stored in postgres.
 	postgresTables []string
@@ -114,6 +115,9 @@ func NewDatastore(log *slog.Logger, cfg Config, rethink generic.Datastore, pgDB 
 	if d.event, err = newEntityStorage(d, log, cfg, "Event", rethink.Event(), pgDB, options.watcher); err != nil {
 		return nil, err
 	}
+	if d.environment, err = newEntityStorage(d, log, cfg, "Environment", rethink.Environment(), pgDB, options.watcher); err != nil {
+		return nil, err
+	}
 
 	return d, nil
 }
@@ -133,6 +137,7 @@ var entityNames = []string{
 	"Switch",
 	"SwitchStatus",
 	"Event",
+	"Environment",
 }
 
 // watchedEntities are the entities whose Watch is used by the repository
@@ -207,4 +212,7 @@ func (d *Datastore) SwitchStatus() storage.Storage[*metal.SwitchStatus] {
 }
 func (d *Datastore) Event() storage.Storage[*metal.ProvisioningEventContainer] {
 	return d.event
+}
+func (d *Datastore) Environment() storage.Storage[*metal.Environment] {
+	return d.environment
 }

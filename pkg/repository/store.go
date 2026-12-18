@@ -7,9 +7,11 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/metal-stack/api/go/errorutil"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
+	"github.com/metal-stack/metal-apiserver/pkg/db/filters"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/headscale"
@@ -17,6 +19,7 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/request"
 	"github.com/metal-stack/metal-apiserver/pkg/token"
 	"github.com/metal-stack/metal-lib/auditing"
+	"github.com/samber/lo"
 	"github.com/valkey-io/valkey-go"
 
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
@@ -27,19 +30,21 @@ import (
 
 type (
 	Store struct {
-		log             *slog.Logger
-		ds              generic.Datastore
-		tc              tenant.Client
-		ipam            ipamv1connect.IpamServiceClient
-		task            *task.Client
-		queue           *queue.Queue
-		component       valkey.Client
-		auditing        auditing.Auditing
-		headscaleClient *headscale.Client
-		certs           certs.CertStore
-		tokens          token.TokenStore
-		issuer          string
-		providerTenant  string
+		log                         *slog.Logger
+		ds                          generic.Datastore
+		tc                          tenant.Client
+		ipam                        ipamv1connect.IpamServiceClient
+		task                        *task.Client
+		queue                       *queue.Queue
+		lease                       *lease.Client
+		component                   valkey.Client
+		auditing                    auditing.Auditing
+		headscaleClient             *headscale.Client
+		certs                       certs.CertStore
+		tokens                      token.TokenStore
+		issuer                      string
+		providerTenant              string
+		testInjectProvisioningError bool
 	}
 
 	Config struct {
@@ -49,10 +54,14 @@ type (
 		Ipam                  ipamv1connect.IpamServiceClient
 		Task                  *task.Client
 		Queue                 *queue.Queue
+		Lease                 *lease.Client
 		Component             valkey.Client
 		Auditing              auditing.Auditing
 		HeadscaleClient       *headscale.Client
 		TokenConfig           TokenConfig
+
+		// TestInjectProvisioningError can be toggled to true for testing purposes to simulate a failing machine provisioning
+		TestInjectProvisioningError bool
 	}
 
 	TokenConfig struct {
@@ -73,19 +82,21 @@ type (
 
 func New(c Config) *Store {
 	return &Store{
-		log:             c.Log,
-		tc:              c.TenantApiserverClient,
-		ipam:            c.Ipam,
-		ds:              c.Datastore,
-		task:            c.Task,
-		queue:           c.Queue,
-		component:       c.Component,
-		auditing:        c.Auditing,
-		headscaleClient: c.HeadscaleClient,
-		certs:           c.TokenConfig.CertStore,
-		tokens:          c.TokenConfig.TokenStore,
-		issuer:          c.TokenConfig.Issuer,
-		providerTenant:  c.TokenConfig.ProviderTenant,
+		log:                         c.Log,
+		tc:                          c.TenantApiserverClient,
+		ipam:                        c.Ipam,
+		ds:                          c.Datastore,
+		task:                        c.Task,
+		queue:                       c.Queue,
+		lease:                       c.Lease,
+		component:                   c.Component,
+		auditing:                    c.Auditing,
+		headscaleClient:             c.HeadscaleClient,
+		certs:                       c.TokenConfig.CertStore,
+		tokens:                      c.TokenConfig.TokenStore,
+		issuer:                      c.TokenConfig.Issuer,
+		providerTenant:              c.TokenConfig.ProviderTenant,
+		testInjectProvisioningError: c.TestInjectProvisioningError,
 	}
 }
 
@@ -323,6 +334,17 @@ func (s *Store) Partition() Partition {
 	}
 }
 
+func (s *Store) Environment() Environment {
+	repository := &environmentRepository{
+		s: s,
+	}
+
+	return &store[*environmentRepository, *metal.Environment, *apiv2.Environment, any, *adminv2.EnvironmentServiceUpdateRequest, any]{
+		repository: repository,
+		typed:      repository,
+	}
+}
+
 func (s *Store) Switch() Switch {
 	repository := &switchRepository{
 		s: s,
@@ -506,7 +528,7 @@ func (s *store[R, E, M, C, U, Q]) List(ctx context.Context, query Q) ([]M, error
 		return nil, errorutil.Convert(err)
 	}
 
-	var res []M
+	var inScope []E
 
 	for _, e := range es {
 		ok := s.matchScope(e)
@@ -514,12 +536,16 @@ func (s *store[R, E, M, C, U, Q]) List(ctx context.Context, query Q) ([]M, error
 			continue
 		}
 
-		converted, err := s.convertToProto(ctx, e)
-		if err != nil {
-			return nil, protoConversionError(err)
-		}
+		inScope = append(inScope, e)
+	}
 
-		res = append(res, converted)
+	if len(inScope) == 0 {
+		return nil, nil
+	}
+
+	res, err := s.convertToProtoList(ctx, inScope)
+	if err != nil {
+		return nil, protoConversionError(err)
 	}
 
 	return res, nil
@@ -581,6 +607,38 @@ func setUpdateMeta(u UpdateMessage, e Entity) error {
 	}
 
 	return nil
+}
+
+func getManyByIDs[E generic.Entity](ctx context.Context, s generic.Storage[E], ids []string) (map[string]E, error) {
+	// TODO: maybe put this info to troubleshooting guide and not here:
+	// Note that rethinkdb limits arrays in a query to 100,000 elements by default (array_limit),
+	// so a call with more distinct ids fails. We would need to implement chunking to support higher entity counts.
+	ids = lo.Uniq(lo.Compact(ids))
+	if len(ids) == 0 {
+		return map[string]E{}, nil
+	}
+
+	es, err := s.List(ctx, filters.ByIDs(ids...)...)
+	if err != nil {
+		return nil, err
+	}
+
+	return lo.KeyBy(es, func(e E) string { return e.GetID() }), nil
+}
+
+func convertEach[E Entity, M Message](ctx context.Context, es []E, convert func(context.Context, E) (M, error)) ([]M, error) {
+	res := make([]M, 0, len(es))
+
+	for _, e := range es {
+		converted, err := convert(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+
+		res = append(res, converted)
+	}
+
+	return res, nil
 }
 
 func protoConversionError(err error) error {

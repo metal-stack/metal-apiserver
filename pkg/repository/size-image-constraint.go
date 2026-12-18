@@ -155,10 +155,18 @@ func (r *sizeImageConstraintRepository) convertToProto(ctx context.Context, e *m
 	}, nil
 }
 
+func (r *sizeImageConstraintRepository) convertToProtoList(ctx context.Context, es []*metal.SizeImageConstraint) ([]*apiv2.SizeImageConstraint, error) {
+	return convertEach(ctx, es, r.convertToProto)
+}
+
 func (r sizeImageConstraintRepository) Try(ctx context.Context, req *apiv2.SizeImageConstraintServiceTryRequest) error {
 	sic, err := r.get(ctx, req.Size)
-	if err != nil {
+	if err != nil && !errorutil.IsNotFound(err) {
 		return err
+	}
+
+	if err != nil && errorutil.IsNotFound(err) {
+		return nil
 	}
 
 	size, err := r.s.ds.Size().Get(ctx, req.Size)

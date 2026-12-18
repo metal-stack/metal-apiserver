@@ -34,6 +34,12 @@ var ipPaths = struct {
 	Tags:             pg.SelectorPath[*metal.IP]("Tags"),
 }
 
+// IPProjectsFilter returns a filter matching the ips which belong to any of the
+// given projects. It mirrors queries.IPProjectsFilter. No projects match no ip.
+func IPProjectsFilter(projects []string) []pg.QueryFilter {
+	return []pg.QueryFilter{{Path: ipPaths.ProjectID, Op: "IN", Value: projects}}
+}
+
 // IpFilter converts the given ip query into a list of postgres query filters.
 // It returns nil when the query is nil.
 //

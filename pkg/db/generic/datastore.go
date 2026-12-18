@@ -32,6 +32,7 @@ type (
 		image               *rethinkStorage[*metal.Image]
 		sw                  *rethinkStorage[*metal.Switch]
 		switchStatus        *rethinkStorage[*metal.SwitchStatus]
+		environment         *rethinkStorage[*metal.Environment]
 
 		asnPool *integerPool
 		vrfPool *integerPool
@@ -72,6 +73,7 @@ func New(log *slog.Logger, opts r.ConnectOpts, dsOpts ...dataStoreOption) (*data
 	ds.event = newStorage[*metal.ProvisioningEventContainer](ds, "event")
 	ds.sw = newStorage[*metal.Switch](ds, "switch")
 	ds.switchStatus = newStorage[*metal.SwitchStatus](ds, "switchstatus")
+	ds.environment = newStorage[*metal.Environment](ds, "environment")
 
 	var (
 		vrfMin  = uint(1)
@@ -177,6 +179,10 @@ func (ds *datastore) SwitchStatus() Storage[*metal.SwitchStatus] {
 
 func (ds *datastore) Event() Storage[*metal.ProvisioningEventContainer] {
 	return ds.event
+}
+
+func (ds *datastore) Environment() Storage[*metal.Environment] {
+	return ds.environment
 }
 
 func (ds *datastore) AsnPool() *integerPool {

@@ -46,6 +46,19 @@ func MachineByIDs(ids ...string) []storage.Filter {
 	return both(false, queries.MachineByIDs(ids...), pgq.MachineByIDs(ids...))
 }
 
+// MachineProjectFirewalls returns a filter restricting the result to the
+// firewalls allocated in any of the given projects, for both backends.
+func MachineProjectFirewalls(projects []string) []storage.Filter {
+	return both(false, queries.ProjectFirewallsFilter(projects), pgq.ProjectFirewallsFilter(projects))
+}
+
+// ByIDs returns a filter restricting the result to the entities with any of the
+// given ids, for both backends. On RethinkDB it must be the first filter because
+// it uses GetAll on the table. No ids match no entity.
+func ByIDs(ids ...string) []storage.Filter {
+	return both(false, queries.ByIDs(ids...), pgq.ByIDs(ids...))
+}
+
 // Network returns the network query for both backends. A non-empty scopeProject
 // restricts the result to networks of that project.
 func Network(rq *apiv2.NetworkQuery, scopeProject string) []storage.Filter {
@@ -74,6 +87,12 @@ func IPByProject(project string) []storage.Filter {
 		Rethink:  generic.EntityQuery(queries.IpProjectScoped(project)),
 		Postgres: pgq.IpProjectScoped(project),
 	}}
+}
+
+// IPByProjects returns a filter restricting IPs to those of any of the given
+// projects.
+func IPByProjects(projects []string) []storage.Filter {
+	return both(false, queries.IPProjectsFilter(projects), pgq.IPProjectsFilter(projects))
 }
 
 // IP returns the IP query filter.

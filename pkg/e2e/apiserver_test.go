@@ -112,9 +112,10 @@ func TestHealthGet(t *testing.T) {
 	require.NotNil(t, baseURL, adminToken)
 	log.Info("token", "secret", tenantTokenSecrets["user-a"])
 
-	anonymousClient, err := client.New(&client.DialConfig{
+	userClient, err := client.New(&client.DialConfig{
 		BaseURL:   baseURL,
 		UserAgent: "integration test admin",
+		Token:     tenantTokenSecrets["user-a"],
 		Log:       log,
 	})
 	require.NoError(t, err)
@@ -125,7 +126,7 @@ func TestHealthGet(t *testing.T) {
 	)
 
 	assert.Eventually(t, func() bool {
-		health, err = anonymousClient.Apiv2().Health().Get(ctx, &apiv2.HealthServiceGetRequest{})
+		health, err = userClient.Apiv2().Health().Get(ctx, &apiv2.HealthServiceGetRequest{})
 		require.NoError(t, err)
 		require.NotNil(t, health)
 		require.NotNil(t, health.Health)

@@ -339,6 +339,16 @@ func MachineProjectScoped(project string) []pg.QueryFilter {
 	return []pg.QueryFilter{{Path: machinePaths.AllocProject, Op: "=", Value: project}}
 }
 
+// ProjectFirewallsFilter returns a filter matching all firewalls which are
+// allocated in one of the given projects. It mirrors
+// queries.ProjectFirewallsFilter. No projects match no firewall.
+func ProjectFirewallsFilter(projects []string) []pg.QueryFilter {
+	return []pg.QueryFilter{
+		{Path: machinePaths.AllocRole, Op: "=", Value: string(metal.RoleFirewall)},
+		{Path: machinePaths.AllocProject, Op: "IN", Value: projects},
+	}
+}
+
 // MachineByIDs returns a filter matching the machines with any of the given
 // ids. It mirrors queries.MachineByIDs and is the postgres representation of a
 // batch id lookup. Duplicate ids are harmless: `IN` matches each row at most

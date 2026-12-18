@@ -82,10 +82,7 @@ func startRethink(t testing.TB, log *slog.Logger, asnMin, asnMax, vrfMin, vrfMax
 		MaxOpen:    2000,
 	}
 
-	err := generic.Initialize(t.Context(), log, rethinkDbConnectOpts, generic.AsnPoolRange(asnMin, asnMax), generic.VrfPoolRange(vrfMin, vrfMax), generic.NewMutexOptCheckInterval(3*time.Second))
-	require.NoError(t, err)
-
-	ds, err := generic.New(log, rethinkDbConnectOpts)
+	ds, err := generic.Initialize(t.Context(), log, rethinkDbConnectOpts, generic.AsnPoolRange(asnMin, asnMax), generic.VrfPoolRange(vrfMin, vrfMax), generic.NewMutexOptCheckInterval(3*time.Second))
 	require.NoError(t, err)
 
 	return ds, rethinkDbConnectOpts, rethinkDbCloser

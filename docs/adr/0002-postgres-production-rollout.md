@@ -30,7 +30,7 @@ Further properties of `both` mode that matter for a rollout:
 ### Prerequisites for every strategy
 
 1. **Wire the routing layer into `cmd/server`.** `serve-cmd.go` still builds the RethinkDB datastore with `generic.New` only. Needed: a routing config flag, a Postgres DSN, the `pg.Watcher` (machine Watch), and a Postgres health check.
-2. **Data migrations for the remaining entities.** `pkg/db/generic/pg/migrations` only covers Machine and IP. Size, SizeImageConstraint, SizeReservation, Partition, Network, FilesystemLayout, Image, Switch, SwitchStatus and Event are missing.
+2. **Data migrations for the remaining entities.** `pkg/db/generic/pg/migrations` only covers Machine and IP. Size, SizeImageConstraint, SizeReservation, Partition, Network, FilesystemLayout, Image, Switch, SwitchStatus, Event and Environment are missing.
 3. **Integer pools (ASN, VRF) and the shared mutex.** `pg.IntegerPool` and `pg.SharedMutex` exist but are not wired; `routing.Datastore` delegates both to RethinkDB. They cannot move per entity: all replicas must use the same mutex and the same pool, so they need one coordinated switch, plus a migration of the used integers.
 4. **Postgres operations:** HA and backups, `random_page_cost = 1.1` (see issue #379), monitoring.
 
@@ -54,7 +54,7 @@ Scale to 0, migrate everything, start with `default=postgres`.
 
 ### B. One entity at a time, each with its own short maintenance window
 
-Rarely-written reference entities first (FilesystemLayout, Image, Size, SizeImageConstraint, Partition), then Network/IP, finally Machine, Event, Switch and SwitchStatus.
+Rarely-written reference entities first (FilesystemLayout, Image, Size, SizeImageConstraint, Partition, Environment), then Network/IP, finally Machine, Event, Switch and SwitchStatus.
 
 - **Pros:** small blast radius; Postgres is proven on easy entities first; no dual write.
 - **Cons:** many windows and deploys, each still needing a scale-to-0 because replicas with different configs would split the data; pools and mutex still need their own global switch; rollback per entity loses its writes.

@@ -185,6 +185,10 @@ func (r *sizeRepository) convertToProto(ctx context.Context, e *metal.Size) (*ap
 	}, nil
 }
 
+func (r *sizeRepository) convertToProtoList(ctx context.Context, es []*metal.Size) ([]*apiv2.Size, error) {
+	return convertEach(ctx, es, r.convertToProto)
+}
+
 // FromHardware tries to find a size which matches the given hardware specs.
 func (r *sizeRepository) FromHardware(ctx context.Context, hw metal.MachineHardware) (*metal.Size, error) {
 	sz, err := r.s.ds.Size().List(ctx)

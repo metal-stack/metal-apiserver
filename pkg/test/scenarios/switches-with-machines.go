@@ -3,6 +3,7 @@ package scenarios
 import (
 	"time"
 
+	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
@@ -14,6 +15,28 @@ var (
 		Partitions:        []string{Partition1, Partition2},
 		Tenants:           []string{Tenant1},
 		ProjectsPerTenant: 1,
+		Images: []*apiv2.Image{
+			{
+				Id:             ImageDebian11,
+				Features:       []apiv2.ImageFeature{apiv2.ImageFeature_IMAGE_FEATURE_MACHINE},
+				Classification: apiv2.ImageClassification_IMAGE_CLASSIFICATION_SUPPORTED,
+			},
+		},
+		Networks: []*adminv2.NetworkServiceCreateRequest{
+			{
+				Id:       new(NetworkInternet),
+				Prefixes: []string{"1.2.0.0/20"},
+				Type:     apiv2.NetworkType_NETWORK_TYPE_EXTERNAL,
+				NatType:  apiv2.NATType_NAT_TYPE_IPV4_MASQUERADE.Enum(),
+				Vrf:      new(uint32(11)),
+			},
+			{
+				Id:        new(NetworkUnderlayPartition1),
+				Prefixes:  []string{"10.253.0.0/16"},
+				Type:      apiv2.NetworkType_NETWORK_TYPE_UNDERLAY,
+				Partition: new(Partition1),
+			},
+		},
 		Sizes: []*apiv2.Size{
 			{
 				Id:   SizeC1Large,

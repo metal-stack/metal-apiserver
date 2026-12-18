@@ -18,6 +18,7 @@ import (
 
 	ipamv1 "github.com/metal-stack/go-ipam/api/v1"
 	ipamv1connect "github.com/metal-stack/go-ipam/api/v1/apiv1connect"
+	"github.com/metal-stack/metal-apiserver/pkg/async/lease"
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
@@ -88,6 +89,8 @@ func newServeCmd() *cli.Command {
 			componentExpirationFlag,
 			secureCookieFlag,
 			redirectUrlsFlag,
+			metalStackReleaseVersionFlag,
+			metalConsolePortFlag,
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			log, err := createLogger(cmd)
@@ -159,6 +162,7 @@ func newServeCmd() *cli.Command {
 					Ipam:                  ipam,
 					Task:                  task,
 					Queue:                 queue,
+					Lease:                 lease.New(log, redisConfig.LeaseClient, lease.Config{}),
 					Component:             redisConfig.ComponentClient,
 					Auditing:              auditSearchBackend,
 					HeadscaleClient:       hc,
@@ -211,6 +215,8 @@ func newServeCmd() *cli.Command {
 				BMCSuperuserPassword:                cmd.String(bmcSuperuserPasswordFlag.Name),
 				HeadscaleClient:                     hc,
 				ComponentExpiration:                 cmd.Duration(componentExpirationFlag.Name),
+				MetalStackReleaseVersion:            cmd.String(metalStackReleaseVersionFlag.Name),
+				MetalConsolePort:                    cmd.Uint(metalConsolePortFlag.Name),
 			}
 
 			err = repo.Tenant().AdditionalMethods().EnsureProviderTenant(ctx, c.ProviderTenant)
@@ -258,10 +264,10 @@ const (
 	redisDatabaseInvites      RedisDatabase = "invite"
 	redisDatabaseAsync        RedisDatabase = "async"
 	redisDatabaseComponent    RedisDatabase = "component"
+	redisDatabaseLease        RedisDatabase = "lease"
 )
 
 func createRedisClients(ctx context.Context, cmd *cli.Command, logger *slog.Logger) (*service.RedisConfig, error) {
-
 	token, _, err := createRedisClient(ctx, cmd, logger, redisDatabaseTokens)
 	if err != nil {
 		return nil, err
@@ -282,6 +288,10 @@ func createRedisClients(ctx context.Context, cmd *cli.Command, logger *slog.Logg
 	if err != nil {
 		return nil, err
 	}
+	_, leaseClient, err := createRedisClient(ctx, cmd, logger, redisDatabaseLease)
+	if err != nil {
+		return nil, err
+	}
 	return &service.RedisConfig{
 		TokenClient:     token,
 		RateLimitClient: rate,
@@ -289,6 +299,7 @@ func createRedisClients(ctx context.Context, cmd *cli.Command, logger *slog.Logg
 		AsyncClient:     async,
 		QueueClient:     queue,
 		ComponentClient: component,
+		LeaseClient:     leaseClient,
 	}, nil
 }
 
@@ -305,6 +316,8 @@ func createRedisClient(ctx context.Context, cmd *cli.Command, logger *slog.Logge
 		db = 3
 	case redisDatabaseComponent:
 		db = 4
+	case redisDatabaseLease:
+		db = 5
 	default:
 		return nil, nil, fmt.Errorf("invalid db name: %s", dbName)
 	}

@@ -62,6 +62,10 @@ func (t *tenantRepository) CreateWithID(ctx context.Context, c *apiv2.TenantServ
 }
 
 func (t *tenantRepository) createWithID(ctx context.Context, c *apiv2.TenantServiceCreateRequest, id string, opts ...tenantCreateOpts) (*tenantEntity, error) {
+	if c == nil {
+		return nil, errorutil.InvalidArgument("tenant must be specified")
+	}
+
 	var creator string
 
 	for _, opt := range opts {
@@ -240,6 +244,10 @@ func (t *tenantRepository) convertToProto(ctx context.Context, tenant *tenantEnt
 			Labels:    labels,
 		},
 	}, nil
+}
+
+func (t *tenantRepository) convertToProtoList(ctx context.Context, es []*tenantEntity) ([]*apiv2.Tenant, error) {
+	return convertEach(ctx, es, t.convertToProto)
 }
 
 func (t *tenantRepository) findParticipatingTenants(ctx context.Context, tenant string, includeInherited bool) ([]*tenantv1.TenantWithMembershipAnnotations, error) {

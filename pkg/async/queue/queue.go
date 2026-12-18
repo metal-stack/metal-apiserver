@@ -45,12 +45,12 @@ func (q *Queue) WaitMachineCommand(ctx context.Context, partition string) <-chan
 
 // Machine Allocation
 
-func (q *Queue) PushMachineAllocation(ctx context.Context, machineId string, allocation task.MachineAllocationPayload) error {
+func (q *Queue) PushMetalHammerNotification(ctx context.Context, machineId string, allocation task.NotifyMetalHammerPayload) error {
 	return Push(ctx, q.log, q.client, machineId, allocation)
 }
 
-func (q *Queue) WaitMachineAllocation(ctx context.Context, machineId string) <-chan task.MachineAllocationPayload {
-	return Wait[task.MachineAllocationPayload](ctx, q.log, q.client, machineId)
+func (q *Queue) WaitMetalHammerNotification(ctx context.Context, machineId string) <-chan task.NotifyMetalHammerPayload {
+	return Wait[task.NotifyMetalHammerPayload](ctx, q.log, q.client, machineId)
 }
 
 // Push allows adding a value to the queue which will then be delivered to the waiters.
