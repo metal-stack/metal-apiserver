@@ -22,7 +22,7 @@ func New(tags []string) *Tags {
 }
 
 // NewTag creates a new tag from a given key and value.
-func (t *Tags) NewTag(key, value string) string {
+func NewTag(key, value string) string {
 	return key + "=" + value
 }
 

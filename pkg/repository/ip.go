@@ -2,17 +2,14 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
-	"slices"
 	"time"
-
-	"uuid"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/errorutil"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
-	"github.com/metal-stack/api/go/tag"
 	ipamapiv1 "github.com/metal-stack/go-ipam/api/v1"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
@@ -20,7 +17,6 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
-	"github.com/samber/lo"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -49,93 +45,34 @@ func (r *ipRepository) matchScope(ip *metal.IP) bool {
 }
 
 func (r *ipRepository) create(ctx context.Context, req *apiv2.IPServiceCreateRequest) (*metal.IP, error) {
-	var (
-		name        string
-		description string
-	)
-
-	if req.Name != nil {
-		name = *req.Name
-	}
-	if req.Description != nil {
-		description = *req.Description
-	}
-
-	var iptags []string
-	if req.Labels != nil {
-		iptags = tags.ToTags(req.Labels.Labels)
-	}
-
-	if req.Machine != nil {
-		iptags = append(iptags, fmt.Sprintf("%s=%s", tag.MachineID, *req.Machine))
-	}
-	// Ensure no duplicates
-	iptags = lo.Uniq(iptags)
-
-	nw, err := r.s.ds.Network().Get(ctx, req.Network) // TODO: maybe it would be useful to be able to pass this through from the validation or use a short-lived cache in the ip repo
+	nw, err := r.s.ds.Network().Get(ctx, req.Network)
 	if err != nil {
 		return nil, err
 	}
 
-	af := metal.AddressFamilyIPv4
-	if req.AddressFamily != nil {
-		convertedAf, err := metal.ToAddressFamily(*req.AddressFamily)
-		if err != nil {
-			return nil, errorutil.NewInvalidArgument(err)
-		}
-		af = convertedAf
-	} else {
-		availableAfs := nw.Prefixes.AddressFamilies()
-		if !slices.Contains(availableAfs, af) {
-			af = metal.AddressFamilyIPv6
-		}
-	}
-
-	var (
-		ipAddress    string
-		ipParentCidr string
-	)
-
-	// FIXME as this is more or less a transaction... shouldn't we put this into async?
-
-	if req.Ip == nil {
-		ipAddress, ipParentCidr, err = r.allocateRandomIP(ctx, nw, af)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		ipAddress, ipParentCidr, err = r.allocateSpecificIP(ctx, nw, *req.Ip)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	ipType, err := metal.ToIPType(req.Type)
+	payload, err := task.NewIPCreatePayload(nw, req)
 	if err != nil {
 		return nil, err
 	}
 
-	ip := &metal.IP{
-		AllocationUUID:   uuid.NewV7().String(),
-		IPAddress:        metal.CreateNamespacedIPAddress(nw.Namespace, ipAddress),
-		Namespace:        nw.Namespace,
-		ParentPrefixCidr: ipParentCidr,
-		Name:             name,
-		Description:      description,
-		NetworkID:        nw.ID,
-		ProjectID:        req.Project,
-		Type:             ipType,
-		Tags:             iptags,
-	}
-
-	resp, err := r.s.ds.IP().Create(ctx, ip)
+	info, err := r.s.task.NewTask(payload, asynq.Deadline(time.Now().Add(10*time.Second)), asynq.MaxRetry(5))
 	if err != nil {
 		return nil, err
 	}
 
-	r.s.log.Info("created ip in metal-db", "ip", ipAddress, "network", nw.ID, "type", ipType, "namespace", nw.Namespace)
+	r.s.log.Info("ip create enqueued, polling for completion", "info", info)
 
-	return resp, nil
+	_, err = r.s.Task().WatchForTaskSuccess(ctx, &task.WatchConfig{Timeout: new(15 * time.Second)}, info.Queue, info.ID)
+	if err == nil {
+		r.s.log.Info("ip creation succeeded", "allocation-uuid", payload.AllocationUUID)
+		return r.find(ctx, &apiv2.IPQuery{Uuid: new(payload.AllocationUUID)})
+	}
+
+	if errors.Is(err, task.ErrTaskIsStillRunning) {
+		return nil, errorutil.Internal("error waiting for task %q of type %q to complete: %w", info.ID, info.Type, err)
+	}
+
+	return nil, err
 }
 
 func (r *ipRepository) update(ctx context.Context, e *metal.IP, req *apiv2.IPServiceUpdateRequest) (*metal.IP, error) {
@@ -212,55 +149,6 @@ func (r *ipRepository) list(ctx context.Context, rq *apiv2.IPQuery) ([]*metal.IP
 	return ip, nil
 }
 
-func (r *ipRepository) allocateSpecificIP(ctx context.Context, parent *metal.Network, specificIP string) (ipAddress, parentPrefixCidr string, err error) {
-	parsedIP, err := netip.ParseAddr(specificIP)
-	if err != nil {
-		return "", "", fmt.Errorf("unable to parse specific ip: %w", err)
-	}
-
-	af := metal.AddressFamilyIPv4
-	if parsedIP.Is6() {
-		af = metal.AddressFamilyIPv6
-	}
-
-	for _, prefix := range parent.Prefixes.OfFamily(af) {
-		pfx, err := netip.ParsePrefix(prefix.String())
-		if err != nil {
-			return "", "", fmt.Errorf("unable to parse prefix: %w", err)
-		}
-
-		if !pfx.Contains(parsedIP) {
-			continue
-		}
-
-		resp, err := r.s.ipam.AcquireIP(ctx, &ipamapiv1.AcquireIPRequest{PrefixCidr: prefix.String(), Ip: &specificIP, Namespace: parent.Namespace})
-		if err != nil {
-			return "", "", err
-		}
-
-		return resp.Ip.Ip, prefix.String(), nil
-	}
-
-	return "", "", errorutil.InvalidArgument("specific ip %s not contained in any of the defined prefixes", specificIP)
-}
-
-func (r *ipRepository) allocateRandomIP(ctx context.Context, network *metal.Network, af metal.AddressFamily) (ipAddress, parentPrefixCidr string, err error) {
-	r.s.log.Debug("allocateRandomIP from", "network", network)
-	for _, prefix := range network.Prefixes.OfFamily(af) {
-		resp, err := r.s.ipam.AcquireIP(ctx, &ipamapiv1.AcquireIPRequest{PrefixCidr: prefix.String(), Namespace: network.Namespace})
-		if err != nil {
-			if errorutil.IsNotFound(err) {
-				continue
-			}
-			return "", "", err
-		}
-
-		return resp.Ip.Ip, prefix.String(), nil
-	}
-
-	return "", "", errorutil.InvalidArgument("cannot allocate random free ip in ipam, no ips left in network:%s af:%s parent afs:%#v", network.ID, af, network.Prefixes.AddressFamilies())
-}
-
 func (r *ipRepository) convertToProto(ctx context.Context, metalIP *metal.IP) (*apiv2.IP, error) {
 	t := apiv2.IPType_IP_TYPE_UNSPECIFIED
 
@@ -306,21 +194,129 @@ func (r *ipRepository) convertToProtoList(ctx context.Context, es []*metal.IP) (
 	return convertEach(ctx, es, r.convertToProto)
 }
 
-//---------------------------------------------------------------
-// Write a function HandleXXXTask to handle the input task.
-// Note that it satisfies the asynq.HandlerFunc interface.
-//
-// Handler doesn't need to be a function. You can define a type
-// that satisfies asynq.Handler interface. See examples below.
-//---------------------------------------------------------------
+func (r *Store) IpCreateHandleFn(ctx context.Context, t *asynq.Task) error {
+	payload, err := task.DecodePayload[*task.IPCreatePayload](t.Payload())
+	if err != nil {
+		return err
+	}
+
+	_, err = r.allocateIP(ctx, payload)
+	return err
+}
+
+func (r *Store) allocateIP(ctx context.Context, payload *task.IPCreatePayload) (*metal.IP, error) {
+	existing, err := r.ds.IP().Find(ctx, queries.IpFilter(&apiv2.IPQuery{Uuid: &payload.AllocationUUID}))
+	if err != nil && !errorutil.IsNotFound(err) {
+		return nil, err
+	}
+	if existing != nil {
+		r.log.Info("ip already created", "ip", existing.IPAddress, "allocation-uuid", payload.AllocationUUID)
+		return existing, nil
+	}
+
+	var (
+		ipAddress    string
+		ipParentCidr string
+	)
+
+	if payload.SpecificIP == nil {
+		// FIXME: random allocation is not idempotent. If a previous attempt acquired an IP in the ipam
+		// but failed before storing it in the database, a retry acquires another IP and the first one
+		// remains dangling in the ipam.
+		ipAddress, ipParentCidr, err = r.allocateRandomIP(ctx, payload.Namespace, payload.NetworkPrefixes, payload.AddressFamily)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		ipAddress, ipParentCidr, err = r.allocateSpecificIP(ctx, *payload.SpecificIP, payload.Namespace, payload.NetworkPrefixes)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	ip := &metal.IP{
+		AllocationUUID:   payload.AllocationUUID,
+		IPAddress:        metal.CreateNamespacedIPAddress(payload.Namespace, ipAddress),
+		Namespace:        payload.Namespace,
+		ParentPrefixCidr: ipParentCidr,
+		Name:             payload.Name,
+		Description:      payload.Description,
+		NetworkID:        payload.NetworkID,
+		ProjectID:        payload.ProjectID,
+		Type:             payload.IpType,
+		Tags:             payload.Tags,
+	}
+
+	resp, err := r.ds.IP().Create(ctx, ip)
+	if err != nil {
+		return nil, err
+	}
+
+	r.log.Info("created ip", "ip", resp.IPAddress, "network", resp.NetworkID, "type", resp.Type, "namespace", pointer.SafeDeref(resp.Namespace))
+
+	return resp, nil
+}
+
+func (r *Store) allocateSpecificIP(ctx context.Context, specificIP string, namespace *string, prefixes metal.Prefixes) (ipAddress, parentPrefixCidr string, err error) {
+	parsedIP, err := netip.ParseAddr(specificIP)
+	if err != nil {
+		return "", "", errorutil.InvalidArgument("unable to parse specific ip: %w", err)
+	}
+
+	af := metal.AddressFamilyIPv4
+	if parsedIP.Is6() {
+		af = metal.AddressFamilyIPv6
+	}
+
+	familyPrefixes := prefixes.OfFamily(af)
+
+	for _, prefix := range familyPrefixes {
+		pfx, err := netip.ParsePrefix(prefix.String())
+		if err != nil {
+			return "", "", errorutil.Internal("unable to parse prefix: %w", err)
+		}
+
+		if !pfx.Contains(parsedIP) {
+			continue
+		}
+
+		resp, err := r.ipam.AcquireIP(ctx, &ipamapiv1.AcquireIPRequest{PrefixCidr: prefix.String(), Ip: &specificIP, Namespace: namespace})
+		if err != nil {
+			if errorutil.IsConflict(err) {
+				return parsedIP.String(), prefix.String(), nil
+			}
+			return "", "", err
+		}
+
+		return resp.Ip.Ip, prefix.String(), nil
+	}
+
+	return "", "", errorutil.InvalidArgument("specific ip %s not contained in any of the defined prefixes", specificIP)
+}
+
+func (r *Store) allocateRandomIP(ctx context.Context, namespace *string, prefixes metal.Prefixes, af metal.AddressFamily) (ipAddress, parentPrefixCidr string, err error) {
+	familyPrefixes := prefixes.OfFamily(af)
+
+	for _, prefix := range familyPrefixes {
+		resp, err := r.ipam.AcquireIP(ctx, &ipamapiv1.AcquireIPRequest{PrefixCidr: prefix.String(), Namespace: namespace})
+		if err != nil {
+			if errorutil.IsNotFound(err) {
+				continue
+			}
+			return "", "", err
+		}
+
+		return resp.Ip.Ip, prefix.String(), nil
+	}
+
+	return "", "", errorutil.InvalidArgument("cannot allocate random free ip in ipam, no ips left any network prefix: %v", familyPrefixes.String())
+}
 
 func (r *Store) IpDeleteHandleFn(ctx context.Context, t *asynq.Task) error {
 	payload, err := task.DecodePayload[*task.IPDeletePayload](t.Payload())
 	if err != nil {
 		return err
 	}
-
-	r.log.Info("delete ip", "uuid", payload.AllocationUUID, "ip", payload.IP)
 
 	ip, err := r.ds.IP().Find(ctx, queries.IpFilter(&apiv2.IPQuery{Uuid: &payload.AllocationUUID}))
 	if err != nil && !errorutil.IsNotFound(err) {
@@ -346,6 +342,8 @@ func (r *Store) IpDeleteHandleFn(ctx context.Context, t *asynq.Task) error {
 		r.log.Error("ds delete", "error", err)
 		return err
 	}
+
+	r.log.Info("deleted ip", "ip", ip.IPAddress, "network", ip.NetworkID, "type", ip.Type, "namespace", pointer.SafeDeref(ip.Namespace))
 
 	return nil
 }

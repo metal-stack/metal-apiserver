@@ -405,7 +405,7 @@ func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineU
 					return nil, err
 				}
 
-				ip, err := r.s.UnscopedIP().AdditionalMethods().create(ctx, &apiv2.IPServiceCreateRequest{
+				payload, err := task.NewIPCreatePayload(nw, &apiv2.IPServiceCreateRequest{
 					Network:       spec.ID,
 					Project:       project,
 					Name:          &name,
@@ -414,6 +414,11 @@ func (r *machineRepository) allocateMachineIPsTask(ctx context.Context, machineU
 					AddressFamily: apiaf,
 					Machine:       &machineUUID,
 				})
+				if err != nil {
+					return nil, err
+				}
+
+				ip, err := r.s.allocateIP(ctx, payload)
 				if err != nil {
 					return nil, err
 				}

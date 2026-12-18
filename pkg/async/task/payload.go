@@ -3,16 +3,22 @@ package task
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"uuid"
 
 	"github.com/hibiken/asynq"
 	"github.com/metal-stack/api/go/enum"
 	"github.com/metal-stack/api/go/errorutil"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
+	"github.com/metal-stack/api/go/tag"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
+	"github.com/metal-stack/metal-apiserver/pkg/tags"
+	"github.com/metal-stack/metal-lib/pkg/pointer"
+	"github.com/samber/lo"
 )
 
 const (
+	TypeIpCreate                     TaskType = "ip:create"
 	TypeIpDelete                     TaskType = "ip:delete"
 	TypeNetworkDelete                TaskType = "network:delete"
 	TypeMachineDelete                TaskType = "machine:delete"
@@ -30,14 +36,28 @@ type (
 		Type() TaskType
 	}
 
+	IPCreatePayload struct {
+		AllocationUUID  string              `json:"allocation_uuid"`
+		SpecificIP      *string             `json:"specific_ip"`
+		AddressFamily   metal.AddressFamily `json:"address_family"`
+		Namespace       *string             `json:"namespace,omitempty"`
+		Name            string              `json:"name"`
+		Description     string              `json:"description"`
+		NetworkID       string              `json:"network_id"`
+		NetworkPrefixes metal.Prefixes      `json:"network_prefixes,omitempty"`
+		ProjectID       string              `json:"project_id"`
+		IpType          metal.IPType        `json:"ip_type"`
+		Tags            []string            `json:"tags,omitempty"`
+	}
+
 	IPDeletePayload struct {
-		AllocationUUID string `json:"allocation_uuid,omitempty"`
-		IP             string `json:"ip,omitempty"`
-		Project        string `json:"project,omitempty"`
+		AllocationUUID string `json:"allocation_uuid"`
+		IP             string `json:"ip"`
+		Project        string `json:"project"`
 	}
 
 	NetworkDeletePayload struct {
-		UUID string `json:"uuid,omitempty"`
+		UUID string `json:"uuid"`
 	}
 
 	MachineDecommissionPayload struct {
@@ -136,6 +156,10 @@ type (
 	}
 )
 
+func (p *IPCreatePayload) Type() TaskType {
+	return TypeIpCreate
+}
+
 func (p *IPDeletePayload) Type() TaskType {
 	return TypeIpDelete
 }
@@ -179,6 +203,58 @@ func NewBMCCommandPayload(machineUUID, partition string, command apiv2.MachineBM
 		Partition: partition,
 		Command:   *cmdString,
 		CommandID: machineUUID + ":machine-bmc-command:" + *cmdString + ":" + uuid.NewV7().String(),
+	}, nil
+}
+
+func NewIPCreatePayload(nw *metal.Network, req *apiv2.IPServiceCreateRequest) (*IPCreatePayload, error) {
+	var (
+		addressFamily metal.AddressFamily
+		iptags        []string
+	)
+
+	if req.Labels != nil {
+		iptags = tags.ToTags(req.Labels.Labels)
+	}
+
+	if req.Machine != nil {
+		iptags = append(iptags, tags.NewTag(tag.MachineID, *req.Machine))
+	}
+
+	// Ensure no duplicates
+	iptags = lo.Uniq(iptags)
+
+	ipType, err := metal.ToIPType(req.Type)
+	if err != nil {
+		return nil, err
+	}
+
+	if req.AddressFamily != nil {
+		af, err := metal.ToAddressFamily(*req.AddressFamily)
+		if err != nil {
+			return nil, err
+		}
+
+		addressFamily = af
+	} else {
+		if !slices.Contains(nw.Prefixes.AddressFamilies(), metal.AddressFamilyIPv4) {
+			addressFamily = metal.AddressFamilyIPv6
+		} else {
+			addressFamily = metal.AddressFamilyIPv4
+		}
+	}
+
+	return &IPCreatePayload{
+		AllocationUUID:  uuid.NewV7().String(),
+		SpecificIP:      req.Ip,
+		Namespace:       nw.Namespace,
+		AddressFamily:   addressFamily,
+		Name:            pointer.SafeDeref(req.Name),
+		Description:     pointer.SafeDeref(req.Description),
+		NetworkID:       nw.ID,
+		NetworkPrefixes: nw.Prefixes,
+		ProjectID:       req.Project,
+		IpType:          ipType,
+		Tags:            iptags,
 	}, nil
 }
 
