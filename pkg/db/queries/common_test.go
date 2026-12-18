@@ -10,6 +10,7 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
 	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
+	"github.com/metal-stack/metal-apiserver/pkg/db/storage"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	"github.com/stretchr/testify/require"
 
@@ -68,7 +69,11 @@ func TestByIDs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ds.Machine().List(ctx, tt.queries...)
+			var fs []storage.Filter
+			for _, q := range tt.queries {
+				fs = append(fs, storage.Filter{Rethink: q})
+			}
+			got, err := ds.Machine().List(ctx, fs...)
 			require.NoError(t, err)
 			require.Equal(t, tt.want, ids(got))
 		})

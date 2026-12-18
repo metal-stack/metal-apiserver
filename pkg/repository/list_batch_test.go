@@ -8,6 +8,7 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
+	"github.com/metal-stack/metal-apiserver/pkg/db/storage"
 	"github.com/metal-stack/metal-apiserver/pkg/repository"
 	"github.com/metal-stack/metal-apiserver/pkg/test"
 	sc "github.com/metal-stack/metal-apiserver/pkg/test/scenarios"
@@ -33,14 +34,14 @@ func (s *countingStorage[E]) Get(ctx context.Context, id string) (E, error) {
 	return s.Storage.Get(ctx, id)
 }
 
-func (s *countingStorage[E]) Find(ctx context.Context, queries ...generic.EntityQuery) (E, error) {
+func (s *countingStorage[E]) Find(ctx context.Context, filters ...storage.Filter) (E, error) {
 	s.reads.Add(1)
-	return s.Storage.Find(ctx, queries...)
+	return s.Storage.Find(ctx, filters...)
 }
 
-func (s *countingStorage[E]) List(ctx context.Context, queries ...generic.EntityQuery) ([]E, error) {
+func (s *countingStorage[E]) List(ctx context.Context, filters ...storage.Filter) ([]E, error) {
 	s.reads.Add(1)
-	return s.Storage.List(ctx, queries...)
+	return s.Storage.List(ctx, filters...)
 }
 
 func counting[E generic.Entity](s generic.Storage[E], reads *atomic.Int64) generic.Storage[E] {
@@ -82,6 +83,9 @@ func (d *countingDatastore) SwitchStatus() generic.Storage[*metal.SwitchStatus] 
 }
 func (d *countingDatastore) Event() generic.Storage[*metal.ProvisioningEventContainer] {
 	return counting(d.Datastore.Event(), d.reads)
+}
+func (d *countingDatastore) Environment() generic.Storage[*metal.Environment] {
+	return counting(d.Datastore.Environment(), d.reads)
 }
 
 func newCountingStore(dc *test.Datacenter) (*repository.Store, *atomic.Int64) {

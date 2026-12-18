@@ -13,9 +13,9 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/api/go/tag"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
+	"github.com/metal-stack/metal-apiserver/pkg/db/filters"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/tags"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/samber/lo"
@@ -175,11 +175,11 @@ func (r *Store) MachineProvisionHandleFn(ctx context.Context, t *asynq.Task) err
 }
 
 func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *task.MachineProvisionPayload) (*metal.Machine, error) {
-	machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+	machine, err := r.s.ds.Machine().Find(ctx, filters.MachineQuery(&apiv2.MachineQuery{
 		Allocation: &apiv2.MachineAllocationQuery{
 			Uuid: &spec.AllocationUUID,
 		},
-	}))
+	})...)
 	if err == nil {
 		return machine, nil
 	}
@@ -189,10 +189,10 @@ func (r *machineRepository) findMachineCandidateTask(ctx context.Context, spec *
 	}
 
 	if spec.UUID != nil {
-		machine, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+		machine, err := r.s.ds.Machine().Find(ctx, filters.MachineQuery(&apiv2.MachineQuery{
 			Uuid:    spec.UUID,
 			Waiting: new(true),
-		}))
+		})...)
 		if err != nil {
 			if errorutil.IsNotFound(err) {
 				return nil, errorutil.FailedPrecondition("machine %q is not in waiting state", *spec.UUID)
@@ -252,14 +252,14 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 	}
 	defer r.s.ds.Unlock(ctx, partition)
 
-	candidates, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+	candidates, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(&apiv2.MachineQuery{
 		Partition:    &partition,
 		Size:         &size,
 		State:        apiv2.MachineState_MACHINE_STATE_AVAILABLE.Enum(), // Machines which are locked or tainted are not considered
 		Waiting:      new(true),
 		Preallocated: new(false),
 		NotAllocated: new(true),
-	}))
+	})...)
 	if err != nil {
 		return nil, err
 	}
@@ -276,14 +276,14 @@ func (r *machineRepository) findWaitingMachine(ctx context.Context, allocationUU
 		allocationType = apiv2.MachineAllocationType_MACHINE_ALLOCATION_TYPE_FIREWALL.Enum()
 	}
 
-	projectMachines, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+	projectMachines, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(&apiv2.MachineQuery{
 		Partition: &partition,
 		Size:      &size,
 		Allocation: &apiv2.MachineAllocationQuery{
 			Project:        &project,
 			AllocationType: allocationType,
 		},
-	}))
+	})...)
 	if err != nil {
 		return nil, err
 	}

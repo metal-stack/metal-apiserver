@@ -14,9 +14,8 @@ import (
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
-	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
+	"github.com/metal-stack/metal-apiserver/pkg/db/filters"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"github.com/samber/lo"
@@ -196,7 +195,7 @@ func (r *switchRepository) GetSwitchesWithConnectedMachines(ctx context.Context,
 		switchesWithMachines []*apiv2.SwitchWithMachines
 	)
 
-	metalMachines, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(query))
+	metalMachines, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(query)...)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +267,7 @@ func (r *switchRepository) GetSwitchesWithConnectedMachines(ctx context.Context,
 func (r *switchRepository) SearchSwitchesConnectedToMachine(ctx context.Context, m *metal.Machine) ([]*metal.Switch, error) {
 	var switches []*metal.Switch
 
-	rackSwitches, err := r.s.ds.Switch().List(ctx, queries.SwitchFilter(&apiv2.SwitchQuery{Rack: &m.RackID}))
+	rackSwitches, err := r.s.ds.Switch().List(ctx, filters.Switch(&apiv2.SwitchQuery{Rack: &m.RackID})...)
 	if err != nil {
 		return nil, err
 	}
@@ -337,9 +336,9 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 	m.Rack = s1.Rack
 	m.Room = s1.Room
 
-	sws, err := r.s.ds.Switch().List(ctx, queries.SwitchFilter(&apiv2.SwitchQuery{
+	sws, err := r.s.ds.Switch().List(ctx, filters.Switch(&apiv2.SwitchQuery{
 		ConnectedMachineId: &m.Uuid,
-	}))
+	})...)
 	if err != nil {
 		return fmt.Errorf("unable to query switches: %w", err)
 	}
@@ -428,9 +427,9 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 }
 
 func (r *switchRepository) RemoveMachineFromSwitches(ctx context.Context, machineID string) error {
-	switches, err := r.s.ds.Switch().List(ctx, queries.SwitchFilter(&apiv2.SwitchQuery{
+	switches, err := r.s.ds.Switch().List(ctx, filters.Switch(&apiv2.SwitchQuery{
 		ConnectedMachineId: &machineID,
-	}))
+	})...)
 	if err != nil {
 		return fmt.Errorf("unable to query switches: %w", err)
 	}
@@ -685,7 +684,7 @@ func (r *switchRepository) replace(ctx context.Context, oldSwitch, newSwitch *ap
 }
 
 func (r *switchRepository) find(ctx context.Context, query *apiv2.SwitchQuery) (*metal.Switch, error) {
-	sw, err := r.s.ds.Switch().Find(ctx, r.switchFilters(queries.SwitchFilter(query))...)
+	sw, err := r.s.ds.Switch().Find(ctx, filters.Switch(query)...)
 	if err != nil {
 		return nil, err
 	}
@@ -693,7 +692,7 @@ func (r *switchRepository) find(ctx context.Context, query *apiv2.SwitchQuery) (
 }
 
 func (r *switchRepository) list(ctx context.Context, query *apiv2.SwitchQuery) ([]*metal.Switch, error) {
-	switches, err := r.s.ds.Switch().List(ctx, r.switchFilters(queries.SwitchFilter(query))...)
+	switches, err := r.s.ds.Switch().List(ctx, filters.Switch(query)...)
 	if err != nil {
 		return nil, err
 	}
@@ -826,7 +825,7 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 	g, gctx = errgroup.WithContext(ctx)
 
 	g.Go(func() (err error) {
-		addresses, err := r.s.ds.IP().List(gctx, queries.IPProjectsFilter(projects))
+		addresses, err := r.s.ds.IP().List(gctx, filters.IPByProjects(projects)...)
 		if err != nil {
 			return err
 		}
@@ -837,7 +836,7 @@ func (r *switchRepository) prefetchSwitchLookup(ctx context.Context, sws []*meta
 	})
 
 	g.Go(func() (err error) {
-		fws, err := r.s.ds.Machine().List(gctx, queries.ProjectFirewallsFilter(projects))
+		fws, err := r.s.ds.Machine().List(gctx, filters.MachineProjectFirewalls(projects)...)
 		if err != nil {
 			return err
 		}
@@ -963,14 +962,6 @@ func (r *switchRepository) matchScope(sw *metal.Switch) bool {
 	return true
 }
 
-func (r *switchRepository) switchFilters(filter generic.EntityQuery) []generic.EntityQuery {
-	var qs []generic.EntityQuery
-	if filter != nil {
-		qs = append(qs, filter)
-	}
-	return qs
-}
-
 func (r *switchRepository) findTwinSwitch(ctx context.Context, newSwitch *metal.Switch) (*metal.Switch, error) {
 	rackSwitches, err := r.list(ctx, &apiv2.SwitchQuery{Rack: &newSwitch.Rack, Partition: &newSwitch.Partition})
 	if err != nil {
@@ -980,6 +971,12 @@ func (r *switchRepository) findTwinSwitch(ctx context.Context, newSwitch *metal.
 	if len(rackSwitches) == 0 {
 		return nil, errorutil.NotFound("could not find any switch in rack %v", newSwitch.Rack)
 	}
+
+	// The backends return switches in different orders; sort them so the
+	// result and the error message are deterministic.
+	slices.SortFunc(rackSwitches, func(a, b *metal.Switch) int {
+		return strings.Compare(a.ID, b.ID)
+	})
 
 	var twin *metal.Switch
 	for i := range rackSwitches {

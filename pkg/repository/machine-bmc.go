@@ -15,8 +15,8 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	infrav2 "github.com/metal-stack/api/go/metalstack/infra/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
+	"github.com/metal-stack/metal-apiserver/pkg/db/filters"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-lib/pkg/pointer"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -43,7 +43,7 @@ func (r *machineRepository) UpdateBMCInfo(ctx context.Context, req *infrav2.Upda
 		return nil, err
 	}
 
-	ms, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(&apiv2.MachineQuery{Partition: &partition.ID}))
+	ms, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(&apiv2.MachineQuery{Partition: &partition.ID})...)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func (r *machineRepository) GetBMC(ctx context.Context, req *adminv2.MachineServ
 }
 
 func (r *machineRepository) ListBMC(ctx context.Context, req *adminv2.MachineServiceListBMCRequest) (*adminv2.MachineServiceListBMCResponse, error) {
-	machines, err := r.s.ds.Machine().List(ctx, queries.MachineFilter(req.Query))
+	machines, err := r.s.ds.Machine().List(ctx, filters.MachineQuery(req.Query)...)
 	if err != nil {
 		return nil, err
 	}

@@ -11,9 +11,9 @@ import (
 	"github.com/metal-stack/metal-apiserver/pkg/async/queue"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
+	"github.com/metal-stack/metal-apiserver/pkg/db/filters"
 	"github.com/metal-stack/metal-apiserver/pkg/db/generic"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"github.com/metal-stack/metal-apiserver/pkg/headscale"
 	"github.com/metal-stack/metal-apiserver/pkg/repository/api"
 	"github.com/metal-stack/metal-apiserver/pkg/request"
@@ -618,7 +618,7 @@ func getManyByIDs[E generic.Entity](ctx context.Context, s generic.Storage[E], i
 		return map[string]E{}, nil
 	}
 
-	es, err := s.List(ctx, queries.ByIDs(ids...))
+	es, err := s.List(ctx, filters.ByIDs(ids...)...)
 	if err != nil {
 		return nil, err
 	}

@@ -10,8 +10,8 @@ import (
 	adminv2 "github.com/metal-stack/api/go/metalstack/admin/v2"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/async/task"
+	"github.com/metal-stack/metal-apiserver/pkg/db/filters"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
-	"github.com/metal-stack/metal-apiserver/pkg/db/queries"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -233,11 +233,11 @@ func (r *machineRepository) releaseVpnNodeTask(ctx context.Context, payload *tas
 func (r *machineRepository) releaseAllocationTask(ctx context.Context, payload *task.MachineDecommissionPayload) error {
 	r.s.log.Debug("machine delete attempting to remove allocation", "allocation-uuid", payload.AllocationUUID)
 
-	m, err := r.s.ds.Machine().Find(ctx, queries.MachineFilter(&apiv2.MachineQuery{
+	m, err := r.s.ds.Machine().Find(ctx, filters.MachineQuery(&apiv2.MachineQuery{
 		Allocation: &apiv2.MachineAllocationQuery{
 			Uuid: &payload.AllocationUUID,
 		},
-	}))
+	})...)
 	if err != nil {
 		if errorutil.IsNotFound(err) {
 			return nil
@@ -266,9 +266,9 @@ func (r *machineRepository) releaseMachineIPsTask(ctx context.Context, payload *
 
 	for _, uuid := range payload.MachineIpAllocationUUIDs {
 		g.Go(func() error {
-			ip, err := r.s.ds.IP().Find(ctx, queries.IpFilter(&apiv2.IPQuery{
+			ip, err := r.s.ds.IP().Find(ctx, filters.IP(&apiv2.IPQuery{
 				Uuid: &uuid,
-			}))
+			})...)
 			if err != nil {
 				if errorutil.IsNotFound(err) {
 					return nil
