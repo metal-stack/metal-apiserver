@@ -12,7 +12,6 @@ import (
 	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/lestrrat-go/jwx/v4/jwk"
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/metal-apiserver/pkg/certs"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -98,13 +97,11 @@ func TokenFromContext(ctx context.Context) (*apiv2.Token, bool) {
 	return token, ok
 }
 
-func Validate(ctx context.Context, log *slog.Logger, tokenString string, set jwk.Set, allowedIssuers []string) (*Claims, error) {
+func Validate(ctx context.Context, log *slog.Logger, tokenString string, publicKeys []crypto.PublicKey, allowedIssuers []string) (*Claims, error) {
 	var (
 		claims      = &Claims{}
-		publicKey   crypto.PublicKey
 		parseErrors []error
 		token       *jwt.Token
-		keyFunc     = func(t *jwt.Token) (any, error) { return publicKey, nil }
 	)
 
 	parser := jwt.NewParser(
@@ -116,13 +113,8 @@ func Validate(ctx context.Context, log *slog.Logger, tokenString string, set jwk
 	)
 
 	log.Debug("validate", "tokenstring", tokenString)
-	for _, key := range set.All() {
-		var err error
-		publicKey, err = jwk.Export[crypto.PublicKey](key)
-		if err != nil {
-			log.Error("unable to export publickey", "error", err)
-			continue
-		}
+	for _, publicKey := range publicKeys {
+		keyFunc := func(_ *jwt.Token) (any, error) { return publicKey, nil }
 
 		parsedToken, err := parser.ParseWithClaims(tokenString, claims, keyFunc)
 		if err != nil {
