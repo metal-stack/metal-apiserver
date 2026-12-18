@@ -347,3 +347,101 @@ func Test_bmcServiceServer_UpdateBMCInfo(t *testing.T) {
 		})
 	}
 }
+
+func Test_bmcServiceServer_GetMachineBMC(t *testing.T) {
+	t.Parallel()
+
+	testStore, closer := test.StartRepositoryWithCleanup(t)
+	log := testStore.GetLogger()
+	defer closer()
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintln(w, "a image")
+	}))
+	defer ts.Close()
+
+	test.CreatePartitions(t, testStore, []*adminv2.PartitionServiceCreateRequest{
+		{
+			Partition: &apiv2.Partition{Id: "partition-1", BootConfiguration: &apiv2.PartitionBootConfiguration{ImageUrl: ts.URL, KernelUrl: ts.URL}},
+		},
+	})
+
+	test.CreateMachines(t, testStore, []*metal.Machine{
+		{
+			ID:          m1,
+			PartitionID: "partition-1",
+			IPMI: metal.IPMI{
+				Address:    "1.2.3.4:623",
+				MacAddress: "00:00:00:00:00:01",
+				User:       "metal",
+				Password:   "secret",
+			},
+		},
+	})
+
+	service := New(Config{
+		Log:  log,
+		Repo: testStore.Store,
+	})
+
+	tests := []struct {
+		name    string
+		req     *infrav2.GetMachineBMCRequest
+		want    *infrav2.GetMachineBMCResponse
+		wantErr error
+	}{
+		{
+			name: "get bmc of known machine",
+			req:  &infrav2.GetMachineBMCRequest{Uuid: m1},
+			want: &infrav2.GetMachineBMCResponse{
+				BmcDetails: &apiv2.MachineBMCDetails{
+					Uuid:      m1,
+					Partition: "partition-1",
+					BmcReport: &apiv2.MachineBMCReport{
+						Uuid: m1,
+						Bmc: &apiv2.MachineBMC{
+							Address:  "1.2.3.4:623",
+							Mac:      "00:00:00:00:00:01",
+							User:     "metal",
+							Password: "secret",
+						},
+						Bios: &apiv2.MachineBios{},
+						Fru: &apiv2.MachineFRU{
+							ChassisPartNumber:   new(""),
+							ChassisPartSerial:   new(""),
+							BoardMfg:            new(""),
+							BoardMfgSerial:      new(""),
+							BoardPartNumber:     new(""),
+							ProductManufacturer: new(""),
+							ProductPartNumber:   new(""),
+							ProductSerial:       new(""),
+						},
+						PowerSupplies: []*apiv2.MachinePowerSupply{},
+						LedState:      &apiv2.MachineChassisIdentifyLEDState{},
+					},
+				},
+			},
+		},
+		{
+			name:    "get bmc of unknown machine",
+			req:     &infrav2.GetMachineBMCRequest{Uuid: m0},
+			wantErr: errorutil.NotFound(`no machine with id %q found`, m0),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := service.GetMachineBMC(t.Context(), tt.req)
+			if diff := cmp.Diff(tt.wantErr, err, errorutil.ConnectErrorComparer()); diff != "" {
+				t.Errorf("diff = %s", diff)
+			}
+
+			if diff := cmp.Diff(
+				tt.want, got,
+				protocmp.Transform(),
+				protocmp.IgnoreFields(&apiv2.MachineBMCReport{}, "updated_at"),
+			); diff != "" {
+				t.Errorf("diff = %s", diff)
+			}
+		})
+	}
+}

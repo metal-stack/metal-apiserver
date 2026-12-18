@@ -24,7 +24,7 @@ require (
 	github.com/klauspost/connect-compress/v2 v2.1.1
 	github.com/looplab/fsm v1.0.4
 	github.com/markbates/goth v1.82.0
-	github.com/metal-stack/api v0.14.1
+	github.com/metal-stack/api v0.14.2-0.20261218081035-e9d74ef32b08
 	github.com/metal-stack/go-ipam v1.17.0
 	github.com/metal-stack/metal-lib v0.26.4
 	github.com/metal-stack/tenant-api v0.3.0
