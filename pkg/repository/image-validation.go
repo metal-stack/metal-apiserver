@@ -25,7 +25,7 @@ func (r *imageRepository) validateCreate(ctx context.Context, req *adminv2.Image
 		return fmt.Errorf("image url must not be empty")
 	}
 
-	if err := checkIfUrlExists(ctx, "image", image.Id, image.Url); err != nil {
+	if err := checkIfImageUrlExists(ctx, "image", image.Id, image.Url); err != nil {
 		return err
 	}
 
@@ -62,7 +62,7 @@ func (r *imageRepository) validateUpdate(ctx context.Context, req *adminv2.Image
 	}
 
 	if req.Url != nil {
-		if err := checkIfUrlExists(ctx, "image", req.Id, *req.Url); err != nil {
+		if err := checkIfImageUrlExists(ctx, "image", req.Id, *req.Url); err != nil {
 			return err
 		}
 	}
