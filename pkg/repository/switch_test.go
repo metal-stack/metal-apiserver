@@ -1871,3 +1871,36 @@ func Test_adjustMachineNics(t *testing.T) {
 		})
 	}
 }
+
+func Test_adoptNicFeatures(t *testing.T) {
+	features := []metal.SwitchPortFeature{metal.SwitchPortFeatureSingleMachineConnectionAllowed}
+
+	old := &metal.Switch{
+		OS: &metal.SwitchOS{Vendor: metal.SwitchOSVendorCumulus},
+		Nics: metal.Nics{
+			{Name: "swp1s0"},
+			{Name: "swp1s1", Features: features},
+		},
+	}
+	newSwitch := &metal.Switch{
+		OS: &metal.SwitchOS{Vendor: metal.SwitchOSVendorSonic},
+		Nics: metal.Nics{
+			{Name: "Ethernet0"},
+			{Name: "Ethernet1"},
+			{Name: "Ethernet2"},
+		},
+	}
+
+	if err := adoptNicFeatures(old, newSwitch); err != nil {
+		t.Fatalf("adoptNicFeatures() error = %v", err)
+	}
+
+	want := metal.Nics{
+		{Name: "Ethernet0"},
+		{Name: "Ethernet1", Features: features},
+		{Name: "Ethernet2"},
+	}
+	if diff := cmp.Diff(want, newSwitch.Nics); diff != "" {
+		t.Errorf("adoptNicFeatures() diff = %s", diff)
+	}
+}
