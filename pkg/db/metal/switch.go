@@ -129,6 +129,30 @@ func FromSwitchPortStatus(status *SwitchPortStatus) (apiv2.SwitchPortStatus, err
 	return apiv2Status, nil
 }
 
+func ToSwitchPortFeatures(features []apiv2.SwitchPortFeature) ([]SwitchPortFeature, error) {
+	var result []SwitchPortFeature
+	for _, feature := range features {
+		strVal, err := enum.GetStringValue(feature)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, SwitchPortFeature(*strVal))
+	}
+	return result, nil
+}
+
+func FromSwitchPortFeatures(features []SwitchPortFeature) ([]apiv2.SwitchPortFeature, error) {
+	var result []apiv2.SwitchPortFeature
+	for _, feature := range features {
+		apiv2Feature, err := enum.GetEnum[apiv2.SwitchPortFeature](string(feature))
+		if err != nil {
+			return nil, fmt.Errorf("switch port feature %q is invalid", feature)
+		}
+		result = append(result, apiv2Feature)
+	}
+	return result, nil
+}
+
 func ToBGPState(state apiv2.BGPState) (BGPState, error) {
 	strVal, err := enum.GetStringValue(state)
 	if err != nil {

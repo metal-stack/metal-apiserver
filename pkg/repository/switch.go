@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -36,6 +37,13 @@ type (
 func (r *switchRepository) Register(ctx context.Context, req *infrav2.SwitchServiceRegisterRequest) (*apiv2.Switch, error) {
 	if req == nil || req.Switch == nil {
 		return nil, errorutil.InvalidArgument("empty request")
+	}
+
+	// port features are only set by operators through the port call and must not be changed by a registering switch
+	for _, nic := range req.Switch.Nics {
+		if nic != nil {
+			nic.Features = nil
+		}
 	}
 
 	sw, err := r.get(ctx, req.Switch.Id)
@@ -137,6 +145,11 @@ func (r *switchRepository) Migrate(ctx context.Context, oldSwitch, newSwitch str
 		return nil, fmt.Errorf("failed to migrate switch %s to %s: %w", oldSwitch, newSwitch, err)
 	}
 
+	err = adoptNicFeatures(old, sw)
+	if err != nil {
+		return nil, fmt.Errorf("failed to migrate switch %s to %s: %w", oldSwitch, newSwitch, err)
+	}
+
 	err = r.migrateMachineConnections(ctx, old, sw)
 	if err != nil {
 		return nil, fmt.Errorf("failed to migrate switch %s to %s: %w", oldSwitch, newSwitch, err)
@@ -155,29 +168,58 @@ func (r *switchRepository) Migrate(ctx context.Context, oldSwitch, newSwitch str
 	return converted, nil
 }
 
-func (r *switchRepository) Port(ctx context.Context, id, port string, status apiv2.SwitchPortStatus) (*apiv2.Switch, error) {
-	metalStatus, err := metal.ToSwitchPortStatus(status)
-	if err != nil {
-		return nil, errorutil.InvalidArgument("failed to parse port status %q: %w", status, err)
+// Port sets the desired status and the features of a switch port. An unspecified status and unset features are left unchanged.
+func (r *switchRepository) Port(ctx context.Context, req *adminv2.SwitchServicePortRequest) (*apiv2.Switch, error) {
+	var (
+		setStatus   = req.Status != apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UNSPECIFIED
+		setFeatures = req.Features != nil
+
+		status   metal.SwitchPortStatus
+		features []metal.SwitchPortFeature
+		err      error
+	)
+
+	if !setStatus && !setFeatures {
+		return nil, errorutil.InvalidArgument("port status or port features must be specified")
 	}
 
-	if status != apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP && status != apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_DOWN {
-		return nil, errorutil.InvalidArgument("port status %q must be one of [%q, %q]", metalStatus, metal.SwitchPortStatusUp, metal.SwitchPortStatusDown)
+	if setStatus {
+		status, err = metal.ToSwitchPortStatus(req.Status)
+		if err != nil {
+			return nil, errorutil.InvalidArgument("failed to parse port status %q: %w", req.Status, err)
+		}
+
+		if status != metal.SwitchPortStatusUp && status != metal.SwitchPortStatusDown {
+			return nil, errorutil.InvalidArgument("port status %q must be one of [%q, %q]", status, metal.SwitchPortStatusUp, metal.SwitchPortStatusDown)
+		}
 	}
 
-	sw, err := r.s.ds.Switch().Get(ctx, id)
+	if setFeatures {
+		features, err = metal.ToSwitchPortFeatures(req.Features.Features)
+		if err != nil {
+			return nil, errorutil.InvalidArgument("failed to parse port features: %w", err)
+		}
+	}
+
+	sw, err := r.s.ds.Switch().Get(ctx, req.Id)
 	if err != nil {
 		return nil, err
 	}
 
-	nic, found := lo.Find(sw.Nics, func(nic metal.Nic) bool {
-		return nic.Name == port
+	idx := slices.IndexFunc(sw.Nics, func(nic metal.Nic) bool {
+		return nic.Name == req.NicName
 	})
-	if !found {
-		return nil, errorutil.InvalidArgument("port %s does not exist on switch %s", port, id)
+	if idx < 0 {
+		return nil, errorutil.InvalidArgument("port %s does not exist on switch %s", req.NicName, req.Id)
 	}
 
-	nic.State.Desired = &metalStatus
+	if setStatus {
+		sw.Nics[idx].State.Desired = &status
+	}
+	if setFeatures {
+		sw.Nics[idx].Features = features
+	}
+
 	err = r.s.ds.Switch().Update(ctx, sw)
 	if err != nil {
 		return nil, err
@@ -318,24 +360,25 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		}),
 	))
 
-	if len(reportedNeighs) != 2 {
+	if len(reportedNeighs) != 1 && len(reportedNeighs) != 2 {
 		return errorutil.FailedPrecondition("machine %s is not connected to exactly two switches, found connections to switches %v", m.Uuid, reportedNeighs)
 	}
 
-	s1, err := r.get(ctx, reportedNeighs[0])
-	if err != nil {
-		return fmt.Errorf("failed to add machine connections to switch %s: %w", reportedNeighs[0], err)
-	}
-	s2, err := r.get(ctx, reportedNeighs[1])
-	if err != nil {
-		return fmt.Errorf("failed to add machine connections to switch %s: %w", reportedNeighs[1], err)
+	var switches []*metal.Switch
+	for _, neigh := range reportedNeighs {
+		sw, err := r.get(ctx, neigh)
+		if err != nil {
+			return fmt.Errorf("failed to add machine connections to switch %s: %w", neigh, err)
+		}
+		switches = append(switches, sw)
 	}
 
-	if s1.Rack != s2.Rack {
+	if len(switches) == 2 && switches[0].Rack != switches[1].Rack {
+		s1, s2 := switches[0], switches[1]
 		return errorutil.FailedPrecondition("connected switches of a machine must reside in the same rack, rack of switch %s: %s, rack of switch %s: %s, machine: %s", s1.Name, s1.Rack, s2.Name, s2.Rack, m.Uuid)
 	}
-	m.Rack = s1.Rack
-	m.Room = s1.Room
+	m.Rack = switches[0].Rack
+	m.Room = switches[0].Room
 
 	sws, err := r.s.ds.Switch().List(ctx, queries.SwitchFilter(&apiv2.SwitchQuery{
 		ConnectedMachineId: &m.Uuid,
@@ -378,20 +421,60 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		newMachineNics = append(newMachineNics, newNic)
 	}
 
-	_, err = s1.ConnectMachine(m.Uuid, newMachineNics)
-	if err != nil {
-		return fmt.Errorf("failed to update machine connections for switch %s: %w", s1.ID, err)
-	}
-	_, err = s2.ConnectMachine(m.Uuid, newMachineNics)
-	if err != nil {
-		return fmt.Errorf("failed to update machine connections for switch %s: %w", s2.ID, err)
+	for _, sw := range switches {
+		_, err = sw.ConnectMachine(m.Uuid, newMachineNics)
+		if err != nil {
+			return fmt.Errorf("failed to update machine connections for switch %s: %w", sw.ID, err)
+		}
 	}
 
-	cons1 := s1.MachineConnections[m.Uuid]
-	cons2 := s2.MachineConnections[m.Uuid]
+	if len(switches) == 1 {
+		err = validateSingleMachineConnection(m.Uuid, switches[0])
+	} else {
+		err = validateDualMachineConnections(m.Uuid, switches[0], switches[1])
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, sw := range switches {
+		err = r.s.ds.Switch().Update(ctx, sw)
+		if err != nil {
+			return fmt.Errorf("failed to update machine connections for switch %s: %w", sw.ID, err)
+		}
+	}
+
+	return nil
+}
+
+// validateSingleMachineConnection checks that all ports the machine is connected to allow being connected to only one switch.
+func validateSingleMachineConnection(machineID string, sw *metal.Switch) error {
+	cons := sw.MachineConnections[machineID]
+	if len(cons) == 0 {
+		return errorutil.FailedPrecondition("machine %s is not connected to any known port of switch %s", machineID, sw.ID)
+	}
+
+	var missing []string
+	for _, con := range cons {
+		if !slices.Contains(con.Nic.Features, metal.SwitchPortFeatureSingleMachineConnectionAllowed) {
+			missing = append(missing, con.Nic.Name)
+		}
+	}
+
+	if len(missing) > 0 {
+		return errorutil.FailedPrecondition("machine %s is only connected to switch %s, which requires the feature %q on the ports %v", machineID, sw.ID, metal.SwitchPortFeatureSingleMachineConnectionAllowed, missing)
+	}
+
+	return nil
+}
+
+// validateDualMachineConnections checks that the machine is connected to the same ports on both switches.
+func validateDualMachineConnections(machineID string, s1, s2 *metal.Switch) error {
+	cons1 := s1.MachineConnections[machineID]
+	cons2 := s2.MachineConnections[machineID]
 
 	if len(cons1) != len(cons2) {
-		return errorutil.FailedPrecondition("machine connections must be identical on both switches but machine %s has %d connections to switch %s and %d connections to switch %s", m.Uuid, len(cons1), s1.ID, len(cons2), s2.ID)
+		return errorutil.FailedPrecondition("machine connections must be identical on both switches but machine %s has %d connections to switch %s and %d connections to switch %s", machineID, len(cons1), s1.ID, len(cons2), s2.ID)
 	}
 
 	byNicName, err := s2.MachineConnections.ByNicName()
@@ -405,23 +488,14 @@ func (r *switchRepository) ConnectMachineWithSwitches(ctx context.Context, m *ap
 		return fmt.Errorf("could not create port mapping %w", err)
 	}
 
-	for _, con := range s1.MachineConnections[m.Uuid] {
+	for _, con := range s1.MachineConnections[machineID] {
 		name, ok := switchPortMapping[con.Nic.Name]
 		if !ok {
 			return fmt.Errorf("could not translate port name %s to equivalent port name of switch os %s", con.Nic.Name, s1.OS.Vendor)
 		}
 		if _, has := byNicName[name]; !has {
-			return errorutil.FailedPrecondition("machine %s is connected to port %s on switch %s but not to the corresponding port %s of switch %s", m.Uuid, con.Nic.Name, s1.ID, name, s2.ID)
+			return errorutil.FailedPrecondition("machine %s is connected to port %s on switch %s but not to the corresponding port %s of switch %s", machineID, con.Nic.Name, s1.ID, name, s2.ID)
 		}
-	}
-
-	err = r.s.ds.Switch().Update(ctx, s1)
-	if err != nil {
-		return fmt.Errorf("failed to update machine connections for switch %s: %w", s1.ID, err)
-	}
-	err = r.s.ds.Switch().Update(ctx, s2)
-	if err != nil {
-		return fmt.Errorf("failed to update machine connections for switch %s: %w", s2.ID, err)
 	}
 
 	return nil
@@ -623,7 +697,7 @@ func (r *switchRepository) update(ctx context.Context, sw *metal.Switch, req *ad
 		if err != nil {
 			return nil, err
 		}
-		sw.Nics = nics
+		sw.Nics = keepNicFeatures(sw.Nics, nics)
 	}
 
 	err = r.s.ds.Switch().Update(ctx, sw)
@@ -657,13 +731,29 @@ func (r *switchRepository) replace(ctx context.Context, oldSwitch, newSwitch *ap
 	if err != nil {
 		return nil, fmt.Errorf("failed to replace switch %s by %s: %w", oldSwitch.Id, newSwitch.Id, err)
 	}
+
+	var sw *metal.Switch
 	twin, err := r.findTwinSwitch(ctx, new)
-	if err != nil {
+	switch {
+	case err == nil:
+		sw, err = adoptFromTwin(old, twin, new)
+		if err != nil {
+			return nil, fmt.Errorf("failed to adopt configuration from twin for switch %s, err: %w", newSwitch.Id, err)
+		}
+	case errorutil.IsNotFound(err) && hasOnlySingleMachineConnections(old):
+		// there is no twin in single-leaf partitions, but the replaced switch knows all the connections
+		sw, err = adoptFromReplaced(old, new)
+		if err != nil {
+			return nil, fmt.Errorf("failed to adopt configuration from replaced switch %s, err: %w", oldSwitch.Id, err)
+		}
+	default:
 		return nil, fmt.Errorf("failed to determine twin for switch %s: %w", newSwitch.Id, err)
 	}
-	sw, err := adoptFromTwin(old, twin, new)
+
+	// in contrast to the remaining configuration, features belong to the ports of the replaced switch and not to its twin
+	err = adoptNicFeatures(old, sw)
 	if err != nil {
-		return nil, fmt.Errorf("failed to adopt configuration from twin for switch %s, err: %w", newSwitch.Id, err)
+		return nil, fmt.Errorf("failed to replace switch %s by %s: %w", oldSwitch.Id, newSwitch.Id, err)
 	}
 	nicMap, err := sw.TranslateNicMap(old.OS.Vendor)
 	if err != nil {
@@ -1122,6 +1212,11 @@ func (r *switchRepository) convertToSwitchNics(sw *metal.Switch, l *switchLookup
 			return nil, errorutil.FailedPrecondition("both, identifier and mac address, of nic %s are empty which is not allowed", nic.Name)
 		}
 
+		features, err := metal.FromSwitchPortFeatures(nic.Features)
+		if err != nil {
+			return nil, errorutil.InvalidArgument("failed to parse port features for nic %s: %w", nic.Name, err)
+		}
+
 		switchNics = append(switchNics, &apiv2.SwitchNic{
 			Name:       nic.Name,
 			Identifier: identifier,
@@ -1132,6 +1227,7 @@ func (r *switchRepository) convertToSwitchNics(sw *metal.Switch, l *switchLookup
 			},
 			BgpFilter:    filter,
 			BgpPortState: bgpPortState,
+			Features:     features,
 		})
 	}
 
@@ -1241,6 +1337,29 @@ func updateNicNames(old, new metal.Nics) metal.Nics {
 	})
 
 	return updated
+}
+
+// keepNicFeatures returns the new nics with the features of their existing counterparts, features of the new nics are ignored.
+func keepNicFeatures(old, new metal.Nics) metal.Nics {
+	var (
+		oldByIdent = old.MapByIdentifier()
+		oldByName  = old.MapByName()
+		result     = slices.Clone(new)
+	)
+
+	for i := range result {
+		oldNic, ok := oldByIdent[result[i].Identifier]
+		if !ok {
+			oldNic, ok = oldByName[result[i].Name]
+		}
+
+		result[i].Features = nil
+		if ok {
+			result[i].Features = oldNic.Features
+		}
+	}
+
+	return result
 }
 
 func makeBGPFilter(m *metal.Machine, firewalls map[string]*metal.Machine, vrf string, networks metal.NetworkMap, ips metal.IPsMap) (*apiv2.BGPFilter, error) {
@@ -1430,6 +1549,11 @@ func toMetalNic(switchNic *apiv2.SwitchNic, hostname string) (*metal.Nic, error)
 		return nil, fmt.Errorf("failed to convert port state: %w", err)
 	}
 
+	features, err := metal.ToSwitchPortFeatures(switchNic.Features)
+	if err != nil {
+		return nil, fmt.Errorf("failed to convert port features: %w", err)
+	}
+
 	return &metal.Nic{
 		Name:         switchNic.Name,
 		Hostname:     hostname,
@@ -1437,6 +1561,7 @@ func toMetalNic(switchNic *apiv2.SwitchNic, hostname string) (*metal.Nic, error)
 		Vrf:          pointer.SafeDeref(switchNic.Vrf),
 		State:        nicState,
 		BGPPortState: bgpPortState,
+		Features:     features,
 	}, nil
 }
 
@@ -1498,22 +1623,140 @@ func toMetalSwitchSync(sync *apiv2.SwitchSync) *metal.SwitchSync {
 	}
 }
 
-func adoptFromTwin(old, twin, new *metal.Switch) (*metal.Switch, error) {
+func validateSameLocation(old, new *metal.Switch) error {
 	if new.Partition != old.Partition {
-		return nil, errorutil.FailedPrecondition("old and new switch belong to different partitions, old: %v, new: %v", old.Partition, new.Partition)
+		return errorutil.FailedPrecondition("old and new switch belong to different partitions, old: %v, new: %v", old.Partition, new.Partition)
 	}
 	if new.Rack != old.Rack {
-		return nil, errorutil.FailedPrecondition("old and new switch belong to different racks, old: %v, new: %v", old.Rack, new.Rack)
+		return errorutil.FailedPrecondition("old and new switch belong to different racks, old: %v, new: %v", old.Rack, new.Rack)
+	}
+	return nil
+}
+
+func adoptFromReplaced(old, new *metal.Switch) (*metal.Switch, error) {
+	if err := validateSameLocation(old, new); err != nil {
+		return nil, err
+	}
+	return adoptConfiguration(old, new)
+}
+
+func adoptFromTwin(old, twin, new *metal.Switch) (*metal.Switch, error) {
+	if err := validateSameLocation(old, new); err != nil {
+		return nil, err
 	}
 	if twin.ReplaceMode == metal.SwitchReplaceModeReplace {
 		return nil, errorutil.FailedPrecondition("twin switch must not be in replace mode")
 	}
-	if len(twin.MachineConnections) == 0 {
+
+	source, err := exchangeSingleMachineConnections(old, twin)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(source.MachineConnections) == 0 {
 		new.ReplaceMode = metal.SwitchReplaceModeOperational
 		return new, nil
 	}
 
-	return adoptConfiguration(twin, new)
+	return adoptConfiguration(source, new)
+}
+
+// exchangeSingleMachineConnections returns a copy of the twin in which the machines that are only connected to the twin
+// are removed and the machines that are only connected to the old switch are added.
+//
+// The twin does not mirror the old switch at the ports of these machines, such that their vrf is taken from the old switch, too.
+func exchangeSingleMachineConnections(old, twin *metal.Switch) (*metal.Switch, error) {
+	var (
+		onlyAtOld  = singleMachineConnections(old, twin)
+		onlyAtTwin = singleMachineConnections(twin, old)
+		result     = *twin
+	)
+
+	if len(onlyAtOld) == 0 && len(onlyAtTwin) == 0 {
+		return &result, nil
+	}
+
+	// keys are the port names in the naming convention of the twin
+	oldNics, err := old.TranslateNicMap(twin.OS.Vendor)
+	if err != nil {
+		return nil, err
+	}
+	twinNames := make(map[string]string, len(oldNics))
+	for twinName, nic := range oldNics {
+		twinNames[nic.Name] = twinName
+	}
+
+	result.Nics = slices.Clone(twin.Nics)
+	result.MachineConnections = maps.Clone(twin.MachineConnections)
+	if result.MachineConnections == nil {
+		result.MachineConnections = metal.ConnectionMap{}
+	}
+
+	adoptVrfFromOld := func(port string) {
+		var vrf string
+		if nic, ok := oldNics[port]; ok {
+			vrf = nic.Vrf
+		}
+
+		idx := slices.IndexFunc(result.Nics, func(nic metal.Nic) bool { return nic.Name == port })
+		if idx < 0 {
+			result.Nics = append(result.Nics, metal.Nic{Name: port, Vrf: vrf})
+			return
+		}
+		result.Nics[idx].Vrf = vrf
+	}
+
+	for machineID, cons := range onlyAtTwin {
+		delete(result.MachineConnections, machineID)
+		for _, con := range cons {
+			adoptVrfFromOld(con.Nic.Name)
+		}
+	}
+
+	for machineID, cons := range onlyAtOld {
+		cons = slices.Clone(cons)
+		for i := range cons {
+			cons[i].Nic.Name = twinNames[cons[i].Nic.Name]
+			adoptVrfFromOld(cons[i].Nic.Name)
+		}
+		result.MachineConnections[machineID] = cons
+	}
+
+	if _, err := result.MachineConnections.ByNicName(); err != nil {
+		return nil, errorutil.FailedPrecondition("machine connections of switch %s and its twin %s contradict each other: %w", old.ID, twin.ID, err)
+	}
+
+	return &result, nil
+}
+
+// singleMachineConnections returns the connections of the machines which are connected to the given switch but not to the
+// other one, and which are allowed to do so by the features of all their ports.
+func singleMachineConnections(sw, other *metal.Switch) metal.ConnectionMap {
+	var (
+		result = metal.ConnectionMap{}
+		// the nics inside the machine connections do not necessarily contain the current features
+		nics = sw.Nics.MapByName()
+	)
+
+	for machineID, cons := range sw.MachineConnections {
+		if _, ok := other.MachineConnections[machineID]; ok || len(cons) == 0 {
+			continue
+		}
+
+		if lo.EveryBy(cons, func(con metal.Connection) bool {
+			nic, ok := nics[con.Nic.Name]
+			return ok && slices.Contains(nic.Features, metal.SwitchPortFeatureSingleMachineConnectionAllowed)
+		}) {
+			result[machineID] = cons
+		}
+	}
+
+	return result
+}
+
+// hasOnlySingleMachineConnections returns true if machines are connected to the switch and none of them needs a twin.
+func hasOnlySingleMachineConnections(sw *metal.Switch) bool {
+	return len(sw.MachineConnections) > 0 && len(singleMachineConnections(sw, &metal.Switch{})) == len(sw.MachineConnections)
 }
 
 func adoptConfiguration(existing, new *metal.Switch) (*metal.Switch, error) {
@@ -1568,6 +1811,22 @@ func adoptNics(twin, newSwitch *metal.Switch) (metal.Nics, error) {
 	})
 
 	return newNics, nil
+}
+
+// adoptNicFeatures copies the port features of the old switch to the corresponding ports of the new switch.
+func adoptNicFeatures(old, newSwitch *metal.Switch) error {
+	oldNics, err := old.TranslateNicMap(newSwitch.OS.Vendor)
+	if err != nil {
+		return err
+	}
+
+	for i := range newSwitch.Nics {
+		if nic, ok := oldNics[newSwitch.Nics[i].Name]; ok {
+			newSwitch.Nics[i].Features = nic.Features
+		}
+	}
+
+	return nil
 }
 
 func adoptMachineConnections(twin, newSwitch *metal.Switch) (metal.ConnectionMap, error) {

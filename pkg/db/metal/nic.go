@@ -12,6 +12,7 @@ type (
 		Hostname     string              `rethinkdb:"hostname"`
 		State        *NicState           `rethinkdb:"state"`
 		BGPPortState *SwitchBGPPortState `rethinkdb:"bgpPortState"`
+		Features     []SwitchPortFeature `rethinkdb:"features,omitempty"`
 	}
 
 	Nics []Nic
@@ -23,8 +24,9 @@ type (
 		Actual  SwitchPortStatus  `rethinkdb:"actual"`
 	}
 
-	BGPState         string
-	SwitchPortStatus string
+	BGPState          string
+	SwitchPortStatus  string
+	SwitchPortFeature string
 )
 
 const (
@@ -40,6 +42,11 @@ const (
 	SwitchPortStatusUnknown SwitchPortStatus = "UNKNOWN"
 	SwitchPortStatusUp      SwitchPortStatus = "UP"
 	SwitchPortStatusDown    SwitchPortStatus = "DOWN"
+)
+
+const (
+	// SwitchPortFeatureSingleMachineConnectionAllowed allows the machine at this port to be connected to only one switch.
+	SwitchPortFeatureSingleMachineConnectionAllowed SwitchPortFeature = "single-machine-connection-allowed"
 )
 
 func (nics Nics) MapByIdentifier() NicMap {

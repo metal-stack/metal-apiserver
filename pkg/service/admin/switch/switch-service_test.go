@@ -622,10 +622,10 @@ func Test_switchServiceServer_Port(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name:    "port status must be specified",
+			name:    "port status or features must be specified",
 			rq:      &adminv2.SwitchServicePortRequest{},
 			want:    nil,
-			wantErr: errorutil.InvalidArgument("failed to parse port status \"SWITCH_PORT_STATUS_UNSPECIFIED\": unable to fetch stringvalue from SWITCH_PORT_STATUS_UNSPECIFIED"),
+			wantErr: errorutil.InvalidArgument("port status or port features must be specified"),
 		},
 		{
 			name: "port status UNKNOWN is invalid",
@@ -673,6 +673,32 @@ func Test_switchServiceServer_Port(t *testing.T) {
 					Switches: func(switches map[string]*apiv2.Switch) {
 						sw := switches[sc.P01Rack01Switch1]
 						sw.Nics[1].State.Desired = apiv2.SwitchPortStatus_SWITCH_PORT_STATUS_UP.Enum()
+					},
+				}
+			},
+			wantErr: nil,
+		},
+		{
+			name: "set features only, port status is left unchanged",
+			rq: &adminv2.SwitchServicePortRequest{
+				Id:      sc.P01Rack01Switch1,
+				NicName: "Ethernet1",
+				Features: &adminv2.SwitchPortFeatures{
+					Features: []apiv2.SwitchPortFeature{apiv2.SwitchPortFeature_SWITCH_PORT_FEATURE_SINGLE_MACHINE_CONNECTION_ALLOWED},
+				},
+			},
+			want: func(dc *test.Datacenter) *adminv2.SwitchServicePortResponse {
+				sw := dc.GetSwitches()[sc.P01Rack01Switch1]
+				sw.Nics[1].Features = []apiv2.SwitchPortFeature{apiv2.SwitchPortFeature_SWITCH_PORT_FEATURE_SINGLE_MACHINE_CONNECTION_ALLOWED}
+				return &adminv2.SwitchServicePortResponse{
+					Switch: sw,
+				}
+			},
+			mods: func() *test.Asserters {
+				return &test.Asserters{
+					Switches: func(switches map[string]*apiv2.Switch) {
+						sw := switches[sc.P01Rack01Switch1]
+						sw.Nics[1].Features = []apiv2.SwitchPortFeature{apiv2.SwitchPortFeature_SWITCH_PORT_FEATURE_SINGLE_MACHINE_CONNECTION_ALLOWED}
 					},
 				}
 			},

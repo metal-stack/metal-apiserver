@@ -10,6 +10,7 @@ import (
 	apiv2 "github.com/metal-stack/api/go/metalstack/api/v2"
 	"github.com/metal-stack/api/go/tag"
 	"github.com/metal-stack/metal-apiserver/pkg/db/metal"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -1869,5 +1870,175 @@ func Test_adjustMachineNics(t *testing.T) {
 				t.Errorf("adjustMachineNics() diff = %v", diff)
 			}
 		})
+	}
+}
+
+func Test_adoptNicFeatures(t *testing.T) {
+	features := []metal.SwitchPortFeature{metal.SwitchPortFeatureSingleMachineConnectionAllowed}
+
+	old := &metal.Switch{
+		OS: &metal.SwitchOS{Vendor: metal.SwitchOSVendorCumulus},
+		Nics: metal.Nics{
+			{Name: "swp1s0"},
+			{Name: "swp1s1", Features: features},
+		},
+	}
+	newSwitch := &metal.Switch{
+		OS: &metal.SwitchOS{Vendor: metal.SwitchOSVendorSonic},
+		Nics: metal.Nics{
+			{Name: "Ethernet0"},
+			{Name: "Ethernet1"},
+			{Name: "Ethernet2"},
+		},
+	}
+
+	if err := adoptNicFeatures(old, newSwitch); err != nil {
+		t.Fatalf("adoptNicFeatures() error = %v", err)
+	}
+
+	want := metal.Nics{
+		{Name: "Ethernet0"},
+		{Name: "Ethernet1", Features: features},
+		{Name: "Ethernet2"},
+	}
+	if diff := cmp.Diff(want, newSwitch.Nics); diff != "" {
+		t.Errorf("adoptNicFeatures() diff = %s", diff)
+	}
+}
+
+func Test_adoptFromTwin_SingleMachineConnections(t *testing.T) {
+	type port struct {
+		vrf     string
+		machine string
+		single  bool
+	}
+
+	var (
+		cumulusNames = []string{"swp1s0", "swp1s1", "swp1s2"}
+		sonicNames   = []string{"Ethernet0", "Ethernet1", "Ethernet2"}
+	)
+
+	newSwitch := func(id string, vendor metal.SwitchOSVendor, ports ...port) *metal.Switch {
+		names := sonicNames
+		if vendor == metal.SwitchOSVendorCumulus {
+			names = cumulusNames
+		}
+		sw := &metal.Switch{
+			ID:                 id,
+			OS:                 &metal.SwitchOS{Vendor: vendor},
+			MachineConnections: metal.ConnectionMap{},
+		}
+		for i, p := range ports {
+			nic := metal.Nic{Name: names[i], Identifier: names[i], Vrf: p.vrf}
+			if p.machine != "" {
+				// connections contain an outdated copy of the nic without features
+				sw.MachineConnections[p.machine] = append(sw.MachineConnections[p.machine], metal.Connection{Nic: nic, MachineID: p.machine})
+			}
+			if p.single {
+				nic.Features = []metal.SwitchPortFeature{metal.SwitchPortFeatureSingleMachineConnectionAllowed}
+			}
+			sw.Nics = append(sw.Nics, nic)
+		}
+		return sw
+	}
+
+	const (
+		sonic   = metal.SwitchOSVendorSonic
+		cumulus = metal.SwitchOSVendorCumulus
+	)
+
+	tests := []struct {
+		name    string
+		old     *metal.Switch
+		twin    *metal.Switch
+		want    []port // vrf and machine by port of the new switch
+		wantErr bool
+	}{
+		{
+			name: "machines at both switches are adopted from twin, even with the feature",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", true}, port{"old", "m2", false}),
+			twin: newSwitch("leaf02", sonic, port{"twin", "m1", true}, port{"twin", "m2", false}),
+			want: []port{{vrf: "twin", machine: "m1"}, {vrf: "twin", machine: "m2"}},
+		},
+		{
+			name: "machine only at old switch is kept",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", false}, port{"old", "m2", true}),
+			twin: newSwitch("leaf02", sonic, port{"twin", "m1", false}, port{}),
+			want: []port{{vrf: "twin", machine: "m1"}, {vrf: "old", machine: "m2"}},
+		},
+		{
+			name: "machine only at twin is not adopted",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", false}, port{}),
+			twin: newSwitch("leaf02", sonic, port{"twin", "m1", false}, port{"twin", "m2", true}),
+			want: []port{{vrf: "twin", machine: "m1"}, {}},
+		},
+		{
+			name: "different machines at the same port",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", true}),
+			twin: newSwitch("leaf02", sonic, port{"twin", "m2", true}),
+			want: []port{{vrf: "old", machine: "m1"}},
+		},
+		{
+			name: "without the feature the twin is decisive",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", false}, port{}),
+			twin: newSwitch("leaf02", sonic, port{}, port{"twin", "m2", false}),
+			want: []port{{}, {vrf: "twin", machine: "m2"}},
+		},
+		{
+			name: "twin without machines",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", true}),
+			twin: newSwitch("leaf02", sonic, port{}),
+			want: []port{{vrf: "old", machine: "m1"}},
+		},
+		{
+			name: "machine with multiple connections to the old switch and a twin with fewer ports",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", true}, port{"old", "m1", true}, port{"old", "m2", true}),
+			twin: newSwitch("leaf02", sonic, port{}, port{}),
+			want: []port{{vrf: "old", machine: "m1"}, {vrf: "old", machine: "m1"}, {vrf: "old", machine: "m2"}},
+		},
+		{
+			name: "different switch os",
+			old:  newSwitch("leaf01", sonic, port{"old", "m1", false}, port{"old", "m2", true}, port{}),
+			twin: newSwitch("leaf02", cumulus, port{"twin", "m1", false}, port{}, port{"twin", "m3", true}),
+			want: []port{{vrf: "twin", machine: "m1"}, {vrf: "old", machine: "m2"}, {}},
+		},
+		{
+			name:    "two machines would end up at the same port",
+			old:     newSwitch("leaf01", sonic, port{"old", "m1", true}),
+			twin:    newSwitch("leaf02", sonic, port{"twin", "m2", false}),
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		for _, vendor := range []metal.SwitchOSVendor{sonic, cumulus} {
+			t.Run(tt.name+" to "+string(vendor), func(t *testing.T) {
+				got, err := adoptFromTwin(tt.old, tt.twin, newSwitch("leaf01", vendor, make([]port, len(tt.old.Nics))...))
+				if (err != nil) != tt.wantErr {
+					t.Fatalf("adoptFromTwin() error = %v, wantErr %v", err, tt.wantErr)
+				}
+				if tt.wantErr {
+					return
+				}
+
+				byName, err := got.MachineConnections.ByNicName()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var gotPorts []port
+				for _, nic := range got.Nics {
+					con, ok := byName[nic.Name]
+					if ok && con.Nic.Identifier != nic.Identifier {
+						t.Errorf("connection at port %s has identifier %s", nic.Name, con.Nic.Identifier)
+					}
+					gotPorts = append(gotPorts, port{vrf: nic.Vrf, machine: con.MachineID})
+				}
+				if diff := cmp.Diff(tt.want, gotPorts, cmp.AllowUnexported(port{})); diff != "" {
+					t.Errorf("adoptFromTwin() diff = %s", diff)
+				}
+				if len(byName) != len(lo.Filter(tt.want, func(p port, _ int) bool { return p.machine != "" })) {
+					t.Errorf("unexpected machine connections: %v", got.MachineConnections)
+				}
+			})
+		}
 	}
 }
