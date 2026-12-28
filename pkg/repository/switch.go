@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -730,14 +731,25 @@ func (r *switchRepository) replace(ctx context.Context, oldSwitch, newSwitch *ap
 	if err != nil {
 		return nil, fmt.Errorf("failed to replace switch %s by %s: %w", oldSwitch.Id, newSwitch.Id, err)
 	}
+
+	var sw *metal.Switch
 	twin, err := r.findTwinSwitch(ctx, new)
-	if err != nil {
+	switch {
+	case err == nil:
+		sw, err = adoptFromTwin(old, twin, new)
+		if err != nil {
+			return nil, fmt.Errorf("failed to adopt configuration from twin for switch %s, err: %w", newSwitch.Id, err)
+		}
+	case errorutil.IsNotFound(err) && hasOnlySingleMachineConnections(old):
+		// there is no twin in single-leaf partitions, but the replaced switch knows all the connections
+		sw, err = adoptFromReplaced(old, new)
+		if err != nil {
+			return nil, fmt.Errorf("failed to adopt configuration from replaced switch %s, err: %w", oldSwitch.Id, err)
+		}
+	default:
 		return nil, fmt.Errorf("failed to determine twin for switch %s: %w", newSwitch.Id, err)
 	}
-	sw, err := adoptFromTwin(old, twin, new)
-	if err != nil {
-		return nil, fmt.Errorf("failed to adopt configuration from twin for switch %s, err: %w", newSwitch.Id, err)
-	}
+
 	// in contrast to the remaining configuration, features belong to the ports of the replaced switch and not to its twin
 	err = adoptNicFeatures(old, sw)
 	if err != nil {
@@ -1611,22 +1623,140 @@ func toMetalSwitchSync(sync *apiv2.SwitchSync) *metal.SwitchSync {
 	}
 }
 
-func adoptFromTwin(old, twin, new *metal.Switch) (*metal.Switch, error) {
+func validateSameLocation(old, new *metal.Switch) error {
 	if new.Partition != old.Partition {
-		return nil, errorutil.FailedPrecondition("old and new switch belong to different partitions, old: %v, new: %v", old.Partition, new.Partition)
+		return errorutil.FailedPrecondition("old and new switch belong to different partitions, old: %v, new: %v", old.Partition, new.Partition)
 	}
 	if new.Rack != old.Rack {
-		return nil, errorutil.FailedPrecondition("old and new switch belong to different racks, old: %v, new: %v", old.Rack, new.Rack)
+		return errorutil.FailedPrecondition("old and new switch belong to different racks, old: %v, new: %v", old.Rack, new.Rack)
+	}
+	return nil
+}
+
+func adoptFromReplaced(old, new *metal.Switch) (*metal.Switch, error) {
+	if err := validateSameLocation(old, new); err != nil {
+		return nil, err
+	}
+	return adoptConfiguration(old, new)
+}
+
+func adoptFromTwin(old, twin, new *metal.Switch) (*metal.Switch, error) {
+	if err := validateSameLocation(old, new); err != nil {
+		return nil, err
 	}
 	if twin.ReplaceMode == metal.SwitchReplaceModeReplace {
 		return nil, errorutil.FailedPrecondition("twin switch must not be in replace mode")
 	}
-	if len(twin.MachineConnections) == 0 {
+
+	source, err := exchangeSingleMachineConnections(old, twin)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(source.MachineConnections) == 0 {
 		new.ReplaceMode = metal.SwitchReplaceModeOperational
 		return new, nil
 	}
 
-	return adoptConfiguration(twin, new)
+	return adoptConfiguration(source, new)
+}
+
+// exchangeSingleMachineConnections returns a copy of the twin in which the machines that are only connected to the twin
+// are removed and the machines that are only connected to the old switch are added.
+//
+// The twin does not mirror the old switch at the ports of these machines, such that their vrf is taken from the old switch, too.
+func exchangeSingleMachineConnections(old, twin *metal.Switch) (*metal.Switch, error) {
+	var (
+		onlyAtOld  = singleMachineConnections(old, twin)
+		onlyAtTwin = singleMachineConnections(twin, old)
+		result     = *twin
+	)
+
+	if len(onlyAtOld) == 0 && len(onlyAtTwin) == 0 {
+		return &result, nil
+	}
+
+	// keys are the port names in the naming convention of the twin
+	oldNics, err := old.TranslateNicMap(twin.OS.Vendor)
+	if err != nil {
+		return nil, err
+	}
+	twinNames := make(map[string]string, len(oldNics))
+	for twinName, nic := range oldNics {
+		twinNames[nic.Name] = twinName
+	}
+
+	result.Nics = slices.Clone(twin.Nics)
+	result.MachineConnections = maps.Clone(twin.MachineConnections)
+	if result.MachineConnections == nil {
+		result.MachineConnections = metal.ConnectionMap{}
+	}
+
+	adoptVrfFromOld := func(port string) {
+		var vrf string
+		if nic, ok := oldNics[port]; ok {
+			vrf = nic.Vrf
+		}
+
+		idx := slices.IndexFunc(result.Nics, func(nic metal.Nic) bool { return nic.Name == port })
+		if idx < 0 {
+			result.Nics = append(result.Nics, metal.Nic{Name: port, Vrf: vrf})
+			return
+		}
+		result.Nics[idx].Vrf = vrf
+	}
+
+	for machineID, cons := range onlyAtTwin {
+		delete(result.MachineConnections, machineID)
+		for _, con := range cons {
+			adoptVrfFromOld(con.Nic.Name)
+		}
+	}
+
+	for machineID, cons := range onlyAtOld {
+		cons = slices.Clone(cons)
+		for i := range cons {
+			cons[i].Nic.Name = twinNames[cons[i].Nic.Name]
+			adoptVrfFromOld(cons[i].Nic.Name)
+		}
+		result.MachineConnections[machineID] = cons
+	}
+
+	if _, err := result.MachineConnections.ByNicName(); err != nil {
+		return nil, errorutil.FailedPrecondition("machine connections of switch %s and its twin %s contradict each other: %w", old.ID, twin.ID, err)
+	}
+
+	return &result, nil
+}
+
+// singleMachineConnections returns the connections of the machines which are connected to the given switch but not to the
+// other one, and which are allowed to do so by the features of all their ports.
+func singleMachineConnections(sw, other *metal.Switch) metal.ConnectionMap {
+	var (
+		result = metal.ConnectionMap{}
+		// the nics inside the machine connections do not necessarily contain the current features
+		nics = sw.Nics.MapByName()
+	)
+
+	for machineID, cons := range sw.MachineConnections {
+		if _, ok := other.MachineConnections[machineID]; ok || len(cons) == 0 {
+			continue
+		}
+
+		if lo.EveryBy(cons, func(con metal.Connection) bool {
+			nic, ok := nics[con.Nic.Name]
+			return ok && slices.Contains(nic.Features, metal.SwitchPortFeatureSingleMachineConnectionAllowed)
+		}) {
+			result[machineID] = cons
+		}
+	}
+
+	return result
+}
+
+// hasOnlySingleMachineConnections returns true if machines are connected to the switch and none of them needs a twin.
+func hasOnlySingleMachineConnections(sw *metal.Switch) bool {
+	return len(sw.MachineConnections) > 0 && len(singleMachineConnections(sw, &metal.Switch{})) == len(sw.MachineConnections)
 }
 
 func adoptConfiguration(existing, new *metal.Switch) (*metal.Switch, error) {

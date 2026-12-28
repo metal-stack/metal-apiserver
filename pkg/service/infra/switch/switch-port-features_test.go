@@ -219,3 +219,64 @@ func Test_switchPortFeatures_OnlyChangeThroughPort(t *testing.T) {
 		})
 	}
 }
+
+func Test_switchServiceServer_Register_ReplaceWithoutTwin(t *testing.T) {
+	dc := test.NewDatacenter(t)
+	defer dc.Close()
+
+	leaf := switchPort{sc.P01Rack04Switch1, "Ethernet0"}
+
+	for _, single := range []bool{true, false} {
+		t.Run(fmt.Sprintf("feature enabled: %t", single), func(t *testing.T) {
+			dc.Create(&sc.SwitchesWithMachinesDatacenter)
+			defer dc.Cleanup()
+
+			var (
+				ctx       = t.Context()
+				store     = dc.GetTestStore().Switch()
+				machineID = sc.Machine8
+			)
+
+			connect := func() error {
+				return store.AdditionalMethods().ConnectMachineWithSwitches(ctx, &apiv2.Machine{
+					Uuid:      machineID,
+					Partition: &apiv2.Partition{Id: sc.Partition1},
+					Hardware: &apiv2.MachineHardware{Nics: []*apiv2.MachineNic{{
+						Name:      "lan0",
+						Neighbors: []*apiv2.NeighborNic{{Name: leaf.port, Identifier: leaf.port, Hostname: leaf.sw}},
+					}}},
+				})
+			}
+
+			setPortFeatures(t, dc, leaf, singleConnection)
+			require.NoError(t, connect())
+			if !single {
+				setPortFeatures(t, dc, leaf)
+			}
+
+			sw, err := store.Get(ctx, leaf.sw)
+			require.NoError(t, err)
+			_, err = store.Update(ctx, sw.Id, &adminv2.SwitchServiceUpdateRequest{
+				Id:          sw.Id,
+				UpdateMeta:  &apiv2.UpdateMeta{LockingStrategy: apiv2.OptimisticLockingStrategy_OPTIMISTIC_LOCKING_STRATEGY_SERVER},
+				ReplaceMode: apiv2.SwitchReplaceMode_SWITCH_REPLACE_MODE_REPLACE.Enum(),
+			})
+			require.NoError(t, err)
+
+			// a new switch does not know anything about machines
+			sw.MachineConnections = nil
+			got, err := store.AdditionalMethods().Register(ctx, &infrav2.SwitchServiceRegisterRequest{Switch: sw})
+			if !single {
+				require.ErrorContains(t, err, "no twin found for switch")
+				return
+			}
+			require.NoError(t, err)
+
+			require.Equal(t, apiv2.SwitchReplaceMode_SWITCH_REPLACE_MODE_OPERATIONAL, got.ReplaceMode)
+			require.Len(t, got.MachineConnections, 1)
+			require.Equal(t, machineID, got.MachineConnections[0].MachineId)
+			require.Equal(t, []apiv2.SwitchPortFeature{singleConnection}, getSwitchPort(t, dc, leaf).Features)
+			require.NoError(t, connect(), "machine can register again after the replacement")
+		})
+	}
+}
